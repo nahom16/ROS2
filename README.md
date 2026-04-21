@@ -54,4 +54,4 @@ The system operates as a pipelined state machine with three main stages:
 | [voice_bot](https://github.com/Secret-Ambush/voice_bot) | Voice-based delivery completion detection |
 
 ## Submissions 
-### Nav2 (Nahom Tsegaye): 5b448639e7a1a7596987800deab6a6cb20e3f3c2
+### Nav2 (Nahom Tsegaye): 5e3ddfa6eb4c51de56242ec055321cf6e5a097c0
