@@ -51,11 +51,176 @@
       <pose>0 2 1.25 0 0 0</pose>
     </model>
 
-    <!-- QR plane -->
-	<include>
-	  <uri>model://paper_qr</uri>
-      <pose>0 1.94 1.5 1.573 0 0</pose>
-	</include>
+    <model name="wall2">
+      <static>true</static>
+      <link name="link">
+        <visual name="vis">
+          <geometry>
+            <box>
+              <size>4 0.1 2.5</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>0.7 0.7 0.7 1</ambient>
+            <diffuse>0.7 0.7 0.7 1</diffuse>
+          </material>
+        </visual>
+      </link>
+      <pose>2 0 1.25 0 0 1.55</pose>
+    </model>
+
+    <model name="wall3">
+      <static>true</static>
+      <link name="link">
+        <visual name="vis">
+          <geometry>
+            <box>
+              <size>4 0.1 2.5</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>0.7 0.7 0.7 1</ambient>
+            <diffuse>0.7 0.7 0.7 1</diffuse>
+          </material>
+        </visual>
+      </link>
+      <pose>-2 0 1.25 0 0 1.55</pose>
+    </model>
+
+    <model name="wall4">
+      <static>true</static>
+      <link name="link">
+        <visual name="vis">
+          <geometry>
+            <box>
+              <size>4 0.1 2.5</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>0.7 0.7 0.7 1</ambient>
+            <diffuse>0.7 0.7 0.7 1</diffuse>
+          </material>
+        </visual>
+      </link>
+      <pose>0 -2 1.25 0 0 0</pose>
+    </model>
+
+
+
+    <!-- QR planes -->  
+	<model name="table_1">
+		<static>true</static>
+
+		<link name="paper_link">
+
+		  <!-- Visual -->
+		  <visual name="visual">
+			<geometry>
+			  <box>
+				<size>0.2 0.2 0.01</size> <!-- 20cm square paper -->
+			  </box>
+			</geometry>
+
+			<material>
+			  <diffuse>1 1 1 1</diffuse>
+			  <specular>0.1 0.1 0.1 1</specular>
+
+			  <!-- QR texture -->
+			  <pbr>
+				<metal>
+				  <albedo_map>model://paper_qr/materials/textures/table_1.png</albedo_map>
+				</metal>
+			  </pbr>
+			</material>
+		  </visual>
+		</link>
+		<pose>0 1.94 1.5 1.573 0 0</pose>
+    </model>
+
+	<model name="table_2">
+		<static>true</static>
+
+		<link name="paper_link">
+
+		  <!-- Visual -->
+		  <visual name="visual">
+			<geometry>
+			  <box>
+				<size>0.2 0.2 0.01</size> <!-- 20cm square paper -->
+			  </box>
+			</geometry>
+
+			<material>
+			  <diffuse>1 1 1 1</diffuse>
+			  <specular>0.1 0.1 0.1 1</specular>
+
+			  <!-- QR texture -->
+			  <pbr>
+				<metal>
+				  <albedo_map>model://paper_qr/materials/textures/table_2.png</albedo_map>
+				</metal>
+			  </pbr>
+			</material>
+		  </visual>
+		</link>
+		<pose>0 -1.94 1.5 1.573 0 0</pose>
+    </model>
+	<model name="table_3">
+		<static>true</static>
+
+		<link name="paper_link">
+
+		  <!-- Visual -->
+		  <visual name="visual">
+			<geometry>
+			  <box>
+				<size>0.2 0.2 0.01</size> <!-- 20cm square paper -->
+			  </box>
+			</geometry>
+
+			<material>
+			  <diffuse>1 1 1 1</diffuse>
+			  <specular>0.1 0.1 0.1 1</specular>
+
+			  <!-- QR texture -->
+			  <pbr>
+				<metal>
+				  <albedo_map>model://paper_qr/materials/textures/table_3.png</albedo_map>
+				</metal>
+			  </pbr>
+			</material>
+		  </visual>
+		</link>
+		<pose>1.94 0 1.5 1.573 0 1.573</pose>
+    </model>
+	<model name="table_4">
+		<static>true</static>
+
+		<link name="paper_link">
+
+		  <!-- Visual -->
+		  <visual name="visual">
+			<geometry>
+			  <box>
+				<size>0.2 0.2 0.01</size> <!-- 20cm square paper -->
+			  </box>
+			</geometry>
+
+			<material>
+			  <diffuse>1 1 1 1</diffuse>
+			  <specular>0.1 0.1 0.1 1</specular>
+
+			  <!-- QR texture -->
+			  <pbr>
+				<metal>
+				  <albedo_map>model://paper_qr/materials/textures/table_4.png</albedo_map>
+				</metal>
+			  </pbr>
+			</material>
+		  </visual>
+		</link>
+		<pose>-1.94 0 1.5 1.573 0 1.573</pose>
+    </model>
 
   </world>
 </sdf>
