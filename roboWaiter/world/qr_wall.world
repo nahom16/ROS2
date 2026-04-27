@@ -1,6 +1,20 @@
 <sdf version="1.9">
   <world name="qr_world">
 
+    <!-- Required system plugins -->
+    <plugin filename="gz-sim-physics-system"
+            name="gz::sim::systems::Physics"/>
+    <plugin filename="gz-sim-user-commands-system"
+            name="gz::sim::systems::UserCommands"/>
+    <plugin filename="gz-sim-scene-broadcaster-system"
+            name="gz::sim::systems::SceneBroadcaster"/>
+    <plugin filename="gz-sim-sensors-system"
+            name="gz::sim::systems::Sensors">
+      <render_engine>ogre2</render_engine>
+    </plugin>
+    <plugin filename="gz-sim-imu-system"
+            name="gz::sim::systems::Imu"/>
+
     <!-- Light -->
     <light name="sun" type="directional">
       <pose>0 0 10 0 0 0</pose>
@@ -134,7 +148,7 @@
 			</material>
 		  </visual>
 		</link>
-		<pose>0 1.94 1.5 1.573 0 0</pose>
+		<pose>0 1.94 0.5 1.573 0 0</pose>
     </model>
 
 	<model name="table_2">
@@ -163,7 +177,7 @@
 			</material>
 		  </visual>
 		</link>
-		<pose>0 -1.94 1.5 1.573 0 0</pose>
+		<pose>0 -1.94 0.5 1.573 0 0</pose>
     </model>
 	<model name="table_3">
 		<static>true</static>
@@ -191,7 +205,7 @@
 			</material>
 		  </visual>
 		</link>
-		<pose>1.94 0 1.5 1.573 0 1.573</pose>
+		<pose>1.94 0 0.5 1.573 0 1.573</pose>
     </model>
 	<model name="table_4">
 		<static>true</static>
@@ -219,7 +233,7 @@
 			</material>
 		  </visual>
 		</link>
-		<pose>-1.94 0 1.5 1.573 0 1.573</pose>
+		<pose>-1.94 0 0.5 1.573 0 1.573</pose>
     </model>
 
   </world>
