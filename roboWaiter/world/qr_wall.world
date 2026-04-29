@@ -57,8 +57,8 @@
             </box>
           </geometry>
           <material>
-            <ambient>0.7 0.7 0.7 1</ambient>
-            <diffuse>0.7 0.7 0.7 1</diffuse>
+            <ambient>0.0 0.3 0.8 1</ambient>
+            <diffuse>0.0 0.3 0.8 1</diffuse>
           </material>
         </visual>
       </link>
@@ -75,8 +75,8 @@
             </box>
           </geometry>
           <material>
-            <ambient>0.7 0.7 0.7 1</ambient>
-            <diffuse>0.7 0.7 0.7 1</diffuse>
+            <ambient>0.0 0.3 0.8 1</ambient>
+            <diffuse>0.0 0.3 0.8 1</diffuse>
           </material>
         </visual>
       </link>
@@ -93,8 +93,8 @@
             </box>
           </geometry>
           <material>
-            <ambient>0.7 0.7 0.7 1</ambient>
-            <diffuse>0.7 0.7 0.7 1</diffuse>
+            <ambient>0.0 0.3 0.8 1</ambient>
+            <diffuse>0.0 0.3 0.8 1</diffuse>
           </material>
         </visual>
       </link>
@@ -111,8 +111,8 @@
             </box>
           </geometry>
           <material>
-            <ambient>0.7 0.7 0.7 1</ambient>
-            <diffuse>0.7 0.7 0.7 1</diffuse>
+            <ambient>0.0 0.3 0.8 1</ambient>
+            <diffuse>0.0 0.3 0.8 1</diffuse>
           </material>
         </visual>
       </link>
@@ -131,7 +131,7 @@
 		  <visual name="visual">
 			<geometry>
 			  <box>
-				<size>0.2 0.2 0.01</size> <!-- 20cm square paper -->
+				<size>0.4 0.4 0.01</size> <!-- 20cm square paper -->
 			  </box>
 			</geometry>
 
@@ -148,7 +148,7 @@
 			</material>
 		  </visual>
 		</link>
-		<pose>0 1.94 0.5 1.573 0 0</pose>
+		<pose>0 1.94 0.3 1.573 0 0</pose>
     </model>
 
 	<model name="table_2">
@@ -160,7 +160,7 @@
 		  <visual name="visual">
 			<geometry>
 			  <box>
-				<size>0.2 0.2 0.01</size> <!-- 20cm square paper -->
+				<size>0.4 0.4 0.01</size> <!-- 20cm square paper -->
 			  </box>
 			</geometry>
 
@@ -177,7 +177,7 @@
 			</material>
 		  </visual>
 		</link>
-		<pose>0 -1.94 0.5 1.573 0 0</pose>
+		<pose>0 -1.94 0.3 1.573 0 0</pose>
     </model>
 	<model name="table_3">
 		<static>true</static>
@@ -188,7 +188,7 @@
 		  <visual name="visual">
 			<geometry>
 			  <box>
-				<size>0.2 0.2 0.01</size> <!-- 20cm square paper -->
+				<size>0.4 0.4 0.01</size> <!-- 20cm square paper -->
 			  </box>
 			</geometry>
 
@@ -205,7 +205,7 @@
 			</material>
 		  </visual>
 		</link>
-		<pose>1.94 0 0.5 1.573 0 1.573</pose>
+		<pose>1.94 0 0.3 1.573 0 1.573</pose>
     </model>
 	<model name="table_4">
 		<static>true</static>
@@ -216,7 +216,7 @@
 		  <visual name="visual">
 			<geometry>
 			  <box>
-				<size>0.2 0.2 0.01</size> <!-- 20cm square paper -->
+				<size>0.4 0.4 0.01</size> <!-- 20cm square paper -->
 			  </box>
 			</geometry>
 
@@ -233,7 +233,7 @@
 			</material>
 		  </visual>
 		</link>
-		<pose>-1.94 0 0.5 1.573 0 1.573</pose>
+		<pose>-1.94 0 0.3 1.573 0 1.573</pose>
     </model>
 
   </world>
