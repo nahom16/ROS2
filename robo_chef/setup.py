@@ -1,6 +1,6 @@
 from setuptools import find_packages, setup
 
-package_name = 'roboChef'
+package_name = 'robo_chef'
 
 setup(
     name=package_name,

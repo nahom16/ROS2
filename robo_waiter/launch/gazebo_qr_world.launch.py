@@ -6,7 +6,7 @@ import os
 
 def generate_launch_description():
 
-    pkg_share = get_package_share_directory('roboWaiter')
+    pkg_share = get_package_share_directory('robo_waiter')
 
     # Paths
     models_path = os.path.join(pkg_share, 'models')

@@ -3,7 +3,7 @@ import os
 from glob import glob
 
 
-package_name = 'roboWaiter'
+package_name = 'robo_waiter'
 
 data_files=[
         ('share/ament_index/resource_index/packages',

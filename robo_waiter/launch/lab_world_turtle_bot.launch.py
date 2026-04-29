@@ -10,7 +10,7 @@ from launch.substitutions import LaunchConfiguration
 def generate_launch_description():
 
     # Your package
-    pkg_share = get_package_share_directory('roboWaiter')
+    pkg_share = get_package_share_directory('robo_waiter')
 
     # TurtleBot3 and ros_gz_sim packages
     tb3_gazebo = get_package_share_directory('turtlebot3_gazebo')
