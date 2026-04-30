@@ -4,12 +4,17 @@ grab_part.py — Listens for orders on /make_order, moves the UR3e arm
 to grab each part and place it on the TurtleBot, then signals /make_done.
 
 Requires: ur_control.launch.py and ur_moveit.launch.py both running.
+
+Uses MultiThreadedExecutor to avoid 'Executor is already spinning' error.
 """
 
 import time
+import threading
 import rclpy
 from rclpy.node import Node
 from rclpy.action import ActionClient
+from rclpy.callback_groups import ReentrantCallbackGroup
+from rclpy.executors import MultiThreadedExecutor
 from geometry_msgs.msg import Vector3
 from std_msgs.msg import String
 from moveit_msgs.action import MoveGroup
@@ -66,15 +71,22 @@ class GrabPart(Node):
         super().__init__("grab_part")
         self.get_logger().info("[DEBUG] GrabPart node __init__ starting...")
 
+        # Use ReentrantCallbackGroup so callbacks can run concurrently
+        self.callback_group = ReentrantCallbackGroup()
+
         # MoveGroup action client
-        self.action_client = ActionClient(self, MoveGroup, "/move_action")
+        self.action_client = ActionClient(
+            self, MoveGroup, "/move_action",
+            callback_group=self.callback_group
+        )
         self.get_logger().info("[DEBUG] Waiting for /move_action server...")
         self.action_client.wait_for_server()
         self.get_logger().info("[DEBUG] Connected to /move_action server!")
 
         # Subscribe to orders from state machine
         self.order_sub = self.create_subscription(
-            String, "/make_order", self.order_callback, 10
+            String, "/make_order", self.order_callback, 10,
+            callback_group=self.callback_group
         )
         self.get_logger().info("[DEBUG] Subscribed to /make_order")
 
@@ -88,22 +100,30 @@ class GrabPart(Node):
         """
         Receives an order string like "1, 3, 5, table 2"
         Parses out the part IDs and grabs each one.
+        Runs the blocking work in a separate thread so we don't block the executor.
         """
         self.get_logger().info(f"[DEBUG] ===== ORDER RECEIVED =====")
         self.get_logger().info(f"[DEBUG] Raw message: '{msg.data}'")
 
-        items = msg.data.split(",")
+        # Run the blocking grab sequence in a separate thread
+        thread = threading.Thread(target=self.process_order, args=(msg.data,))
+        thread.start()
+
+    def process_order(self, order_string):
+        """
+        Processes the order in a separate thread to avoid blocking the executor.
+        """
+        self.get_logger().info(f"[DEBUG] Processing order in background thread...")
+
+        items = order_string.split(",")
         self.get_logger().info(f"[DEBUG] Split items: {items}")
 
-        # Everything except last item is a part ID
         parts = [int(x.strip()) for x in items[:-1]]
-        # Last item is the table
         table = items[-1].strip()
 
         self.get_logger().info(f"[DEBUG] Parsed parts: {parts}")
         self.get_logger().info(f"[DEBUG] Parsed table: {table}")
 
-        # Grab each part
         for i, part_id in enumerate(parts):
             self.get_logger().info(f"[DEBUG] --- Starting part {i+1}/{len(parts)}: part_id={part_id} ---")
             success = self.grab_and_place(part_id)
@@ -112,7 +132,6 @@ class GrabPart(Node):
                 return
             self.get_logger().info(f"[DEBUG] --- Finished part {i+1}/{len(parts)}: part_id={part_id} ---")
 
-        # All parts grabbed — signal done
         self.get_logger().info(f"[DEBUG] ===== ALL PARTS DONE =====")
         self.get_logger().info(f"[DEBUG] Publishing to /make_done...")
         done_msg = String()
@@ -122,8 +141,7 @@ class GrabPart(Node):
 
     def grab_and_place(self, part_id):
         """
-        Moves the arm through the pick-and-place sequence for one part:
-        home -> above part -> grab part -> above part -> place on turtlebot -> home
+        Moves the arm through the pick-and-place sequence for one part.
         """
         if part_id not in PART_POSITIONS:
             self.get_logger().error(f"[DEBUG] Unknown part ID: {part_id}. Known parts: {list(PART_POSITIONS.keys())}")
@@ -161,6 +179,8 @@ class GrabPart(Node):
     def move_to(self, joint_angles):
         """
         Sends a joint-space goal to MoveGroup and waits for the result.
+        Uses events instead of spin_until_future_complete to avoid
+        the 'Executor is already spinning' error.
         """
         self.get_logger().info(f"[DEBUG]     move_to() called")
         self.get_logger().info(f"[DEBUG]     Building MotionPlanRequest...")
@@ -193,20 +213,49 @@ class GrabPart(Node):
         goal.planning_options.replan_attempts = 5
         goal.planning_options.planning_scene_diff.is_diff = True
 
+        # Send goal and wait using threading Event (not spin_until_future_complete)
         self.get_logger().info(f"[DEBUG]     Sending goal to /move_action...")
-        future = self.action_client.send_goal_async(goal)
-        rclpy.spin_until_future_complete(self, future)
 
-        goal_handle = future.result()
+        # Step 1: Send the goal
+        goal_event = threading.Event()
+        goal_handle = None
+
+        def goal_response_callback(future):
+            nonlocal goal_handle
+            goal_handle = future.result()
+            goal_event.set()
+
+        send_future = self.action_client.send_goal_async(goal)
+        send_future.add_done_callback(goal_response_callback)
+        goal_event.wait(timeout=30.0)
+
+        if goal_handle is None:
+            self.get_logger().error(f"[DEBUG]     Timed out waiting for goal response!")
+            return False
+
         if not goal_handle.accepted:
             self.get_logger().error(f"[DEBUG]     Goal REJECTED by MoveGroup!")
             return False
 
         self.get_logger().info(f"[DEBUG]     Goal accepted. Waiting for result...")
-        result_future = goal_handle.get_result_async()
-        rclpy.spin_until_future_complete(self, result_future)
 
-        error_code = result_future.result().result.error_code.val
+        # Step 2: Wait for the result
+        result_event = threading.Event()
+        result_wrapper = [None]
+
+        def result_callback(future):
+            result_wrapper[0] = future.result()
+            result_event.set()
+
+        result_future = goal_handle.get_result_async()
+        result_future.add_done_callback(result_callback)
+        result_event.wait(timeout=60.0)
+
+        if result_wrapper[0] is None:
+            self.get_logger().error(f"[DEBUG]     Timed out waiting for motion result!")
+            return False
+
+        error_code = result_wrapper[0].result.error_code.val
         if error_code == MoveItErrorCodes.SUCCESS:
             self.get_logger().info(f"[DEBUG]     Motion SUCCEEDED (code: {error_code})")
             return True
@@ -219,8 +268,13 @@ def main(args=None):
     rclpy.init(args=args)
     node = GrabPart()
     node.get_logger().info("[DEBUG] GrabPart node spinning...")
+
+    # Use MultiThreadedExecutor so callbacks can run concurrently
+    executor = MultiThreadedExecutor(num_threads=4)
+    executor.add_node(node)
+
     try:
-        rclpy.spin(node)
+        executor.spin()
     except KeyboardInterrupt:
         node.get_logger().info("[DEBUG] KeyboardInterrupt — shutting down")
     finally:
