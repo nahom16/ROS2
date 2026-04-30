@@ -1,4 +1,6 @@
 from setuptools import find_packages, setup
+import os
+from glob import glob
 
 package_name = 'robo_chef'
 
@@ -10,6 +12,7 @@ setup(
         ('share/ament_index/resource_index/packages',
             ['resource/' + package_name]),
         ('share/' + package_name, ['package.xml']),
+    (os.path.join('share', package_name, 'launch'), glob(os.path.join('launch/*')))
     ],
     package_data={'': ['py.typed']},
     install_requires=['setuptools'],
@@ -25,6 +28,8 @@ setup(
     },
     entry_points={
         'console_scripts': [
+            'grab_part = robo_chef.grab_part:main', 
+            'state_machine = robo_chef.state_machine:main',
         ],
     },
 )

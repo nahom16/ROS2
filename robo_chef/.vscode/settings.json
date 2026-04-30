@@ -1,0 +1,35 @@
+{
+    "ROS2.distro": "kilted",
+    "python.autoComplete.extraPaths": [
+        "/home/roboticslab/Ros2_predator-project_WS/install/predator_bringup/lib/python3.12/site-packages",
+        "/home/roboticslab/Ros2_predator-project_WS/install/predator_perception/lib/python3.12/site-packages",
+        "/home/roboticslab/Ros2_predator-project_WS/install/predator_navigation/lib/python3.12/site-packages",
+        "/home/roboticslab/Ros2_predator-project_WS/install/predator_manipulation/lib/python3.12/site-packages",
+        "/home/roboticslab/Ros2_predator-project_WS/install/predator_behavior/lib/python3.12/site-packages",
+        "/home/roboticslab/Ros2_predator-project_WS/install/predator_msgs/lib/python3.12/site-packages",
+        "/home/roboticslab/ros2_ws/install/moveit_task_constructor_core/lib/python3.12/site-packages",
+        "/home/roboticslab/ros2_ws/install/roboChef/lib/python3.12/site-packages",
+        "/home/roboticslab/ros2_ws/install/moveit_task_constructor_msgs/lib/python3.12/site-packages",
+        "/home/roboticslab/ros2_ws/install/moveit_py/lib/python3.12/site-packages",
+        "/home/roboticslab/ros2_ws/install/moveit_msgs/lib/python3.12/site-packages",
+        "/home/roboticslab/ros2_ws/build/moveit_configs_utils",
+        "/home/roboticslab/ros2_ws/install/moveit_configs_utils/lib/python3.12/site-packages",
+        "/opt/ros/kilted/lib/python3.12/site-packages"
+    ],
+    "python.analysis.extraPaths": [
+        "/home/roboticslab/Ros2_predator-project_WS/install/predator_bringup/lib/python3.12/site-packages",
+        "/home/roboticslab/Ros2_predator-project_WS/install/predator_perception/lib/python3.12/site-packages",
+        "/home/roboticslab/Ros2_predator-project_WS/install/predator_navigation/lib/python3.12/site-packages",
+        "/home/roboticslab/Ros2_predator-project_WS/install/predator_manipulation/lib/python3.12/site-packages",
+        "/home/roboticslab/Ros2_predator-project_WS/install/predator_behavior/lib/python3.12/site-packages",
+        "/home/roboticslab/Ros2_predator-project_WS/install/predator_msgs/lib/python3.12/site-packages",
+        "/home/roboticslab/ros2_ws/install/moveit_task_constructor_core/lib/python3.12/site-packages",
+        "/home/roboticslab/ros2_ws/install/roboChef/lib/python3.12/site-packages",
+        "/home/roboticslab/ros2_ws/install/moveit_task_constructor_msgs/lib/python3.12/site-packages",
+        "/home/roboticslab/ros2_ws/install/moveit_py/lib/python3.12/site-packages",
+        "/home/roboticslab/ros2_ws/install/moveit_msgs/lib/python3.12/site-packages",
+        "/home/roboticslab/ros2_ws/build/moveit_configs_utils",
+        "/home/roboticslab/ros2_ws/install/moveit_configs_utils/lib/python3.12/site-packages",
+        "/opt/ros/kilted/lib/python3.12/site-packages"
+    ]
+}
