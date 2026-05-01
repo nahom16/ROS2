@@ -1,17 +1,5 @@
 """
 find_table.py — QR detection and navigation helper node
-========================================================
-Changes from original:
-  • Constructor accepts an optional `on_qr_found_callback(data, bbox)` so the
-    lifecycle node can react to every confirmed detection (not just the target).
-  • ALL confirmed QR codes are stored in `_qr_registry` {data: bbox} so the
-    lifecycle node can inspect any of them at any time.
-  • `start_scanning()` / `stop_scanning()` replace the monolithic `find_QR()`
-    so the lifecycle node can control when scanning is active.
-  • `go_to_qr(bbox)` is now public so the lifecycle node can call it directly.
-  • `get_qr_bbox(data)` exposes a single registry lookup.
-  • Internal `_spin_callback` uses `spin_in_place` (velocity command) instead
-    of `send_goal_pose`, which is more appropriate for in-place rotation.
 """
 
 import math

@@ -1,5 +1,5 @@
 import rclpy
-from geometry_msgs.msg import PoseStamped, Twist
+from geometry_msgs.msg import PoseStamped, TwistStamped
 from nav2_msgs.action import NavigateToPose
 from rclpy.action import ActionClient
 
@@ -15,7 +15,7 @@ class Nav2Interface:
 
         # Publisher: in-place rotation via velocity commands
         self._cmd_vel_pub = node.create_publisher(
-            Twist,
+            TwistStamped,
             '/cmd_vel_nav',
             10
         )
@@ -42,15 +42,17 @@ class Nav2Interface:
     # Velocity helpers
     # ------------------------------------------------------------------
 
-    def spin_in_place(self, angular_z: float = 0.3):
+    def spin_in_place(self, angular_z: float = 0.3, frame_id = "map"):
         """Publish a single Twist to rotate the robot on the spot."""
-        msg = Twist()
-        msg.angular.z = angular_z
+        msg = TwistStamped()
+        msg.header.stamp = self._node.get_clock().now().to_msg()
+        msg.header.frame_id = frame_id
+        msg.twist.angular.z = angular_z
         self._cmd_vel_pub.publish(msg)
 
     def stop(self):
         """Halt all motion."""
-        self._cmd_vel_pub.publish(Twist())
+        self._cmd_vel_pub.publish(TwistStamped())
 
     # ------------------------------------------------------------------
     # Goal helpers
