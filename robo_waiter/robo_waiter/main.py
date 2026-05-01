@@ -17,29 +17,23 @@ class RoboWaiter(Node):
         self._executor = None
         self._executor_thread = None
 
-    def on_configure(self, state: State) -> TransitionCallbackReturn:
-        self.get_logger().info("Configuring...")
-
+    def on_configure(self, state):
         self._worker_node = FindTable(target_qr_data=TARGET_QR)
 
-        # Run FindTable in its own executor thread
         self._executor = MultiThreadedExecutor()
         self._executor.add_node(self._worker_node)
 
-        self._executor_thread = threading.Thread(
-            target=self._executor.spin, daemon=True
-        )
-        self._executor_thread.start()
+        self._thread = threading.Thread(target=self._executor.spin, daemon=True)
+        self._thread.start()
+
+        # 🔥 START SEARCH HERE
+        self._worker_node.start_search()
 
         return TransitionCallbackReturn.SUCCESS
 
-    def on_activate(self, state: State) -> TransitionCallbackReturn:
-        self.get_logger().info("Activating...")
-
-        if self._worker_node:
-            # Start behavior (non-blocking now)
-            self._worker_node.find_QR()
-
+    def on_activate(self, state):
+        # 🔥 NAVIGATE HERE
+        self._worker_node.go_to_target()
         return TransitionCallbackReturn.SUCCESS
 
     def on_deactivate(self, state: State) -> TransitionCallbackReturn:
