@@ -32,10 +32,10 @@ def _display_thread_fn(node: "FindTable"):
 
 
 class FindTable(Node):
-    def __init__(self, target_qr_data: str):
+    # Removed target_qr_data from init
+    def __init__(self):
         super().__init__("find_table")
 
-        self._target_qr_data = target_qr_data
         self._nav2 = Nav2Interface(self)
         self._bridge = CvBridge()
         self._qr_detector = cv2.QRCodeDetector()
@@ -47,7 +47,6 @@ class FindTable(Node):
         self._dist_coeffs = None
 
         self._qr_locations = {}
-        self._target_pose = None
 
         self._detection_count = 0
         self._search_active = False
@@ -76,25 +75,28 @@ class FindTable(Node):
 
         self._search_active = True
 
-        self._image_sub = self.create_subscription(
-            Image, "/camera/image_raw", self._image_callback, 10
-        )
+        if self._image_sub is None:
+            self._image_sub = self.create_subscription(
+                Image, "/camera/image_raw", self._image_callback, 10
+            )
 
         self.create_timer(0.5, self._spin_callback)
 
-    def go_to_target(self):
-        """Navigate to stored target QR."""
-        if self._target_pose is None:
-            self.get_logger().warn("Target QR not found yet!")
+    def go_to_target(self, target_qr_data: str):
+        """Navigate to a specifically requested stored QR."""
+        self._search_active = False  # Stop spinning when going to target
+
+        if target_qr_data not in self._qr_locations:
+            self.get_logger().warn(f"Target QR '{target_qr_data}' not found yet!")
             return
 
-        pose = self._target_pose.pose
+        pose = self._qr_locations[target_qr_data]
         yaw = 2 * math.atan2(pose.orientation.z, pose.orientation.w)
 
-        self.get_logger().info("Navigating to stored QR")
+        self.get_logger().info(f"Navigating to stored QR: {target_qr_data}")
 
         self._nav2.send_goal_pose(
-            x=pose.point.x, y=pose.position.y, yaw=yaw, frame_id="map"
+            x=pose.position.x, y=pose.position.y, yaw=yaw, frame_id="map"
         )
 
     # -----------------------------
@@ -198,7 +200,6 @@ class FindTable(Node):
         pose.header.frame_id = "camera_link"
         pose.header.stamp = self.get_clock().now().to_msg()
 
-        # ✅ CORRECT FIELD
         pose.pose.position.x = x
         pose.pose.position.y = y
         pose.pose.orientation.z = math.sin(yaw / 2)
@@ -214,12 +215,10 @@ class FindTable(Node):
                 self.get_logger().error(f"TF failed: map return none")
                 return
 
-            if not self._qr_locations[qr_data]:
+            # Check properly if the key exists before adding to dictionary
+            if qr_data not in self._qr_locations:
                 self._qr_locations[qr_data] = map_pose
-
-                if qr_data == self._target_qr_data:
-                    self._target_pose = map_pose
-                    self.get_logger().info("Target QR stored!")
+                self.get_logger().info(f"QR '{qr_data}' stored!")
 
         except Exception as e:
             self.get_logger().error(f"TF failed: {e}")
