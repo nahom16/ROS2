@@ -175,7 +175,7 @@ class FindTable(Node):
     def _spin_callback(self):
         """Timer callback: keep publishing spin velocity while searching."""
         if self._search_active:
-            self._nav2.send_goal_pose(x=0.0, y=0.0, yaw=3.14, frame_id="camera_link")
+            self._nav2.spin_in_place(1.0)
 
     # Image callback — QR detection
     def _image_callback(self, msg: Image):
