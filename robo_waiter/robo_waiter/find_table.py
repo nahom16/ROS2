@@ -113,7 +113,7 @@ class FindTable(Node):
 
     def _spin_callback(self):
         if self._search_active:
-            self._nav2.send_goal_pose(x=0.0, y=0.0, yaw=math.pi, frame_id="base_link")
+            self._nav2.spin_in_place()
 
     # -----------------------------
     # IMAGE PROCESSING
@@ -209,13 +209,17 @@ class FindTable(Node):
                 "map", "camera_link", rclpy.time.Time()
             )
 
-            map_pose = tf2_geometry_msgs.do_transform_pose(pose, transform)
+            map_pose = tf2_geometry_msgs.do_transform_pose(pose.pose, transform)
+            if not map_pose:
+                self.get_logger().error(f"TF failed: map return none")
+                return
 
-            self._qr_locations[qr_data] = map_pose
+            if not self._qr_locations[qr_data]:
+                self._qr_locations[qr_data] = map_pose
 
-            if qr_data == self._target_qr_data:
-                self._target_pose = map_pose
-                self.get_logger().info("Target QR stored!")
+                if qr_data == self._target_qr_data:
+                    self._target_pose = map_pose
+                    self.get_logger().info("Target QR stored!")
 
         except Exception as e:
             self.get_logger().error(f"TF failed: {e}")
