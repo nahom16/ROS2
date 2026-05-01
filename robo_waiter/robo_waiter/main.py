@@ -1,61 +1,51 @@
-#!/usr/bin/env python3
 import threading
 
 import rclpy
-from find_table import FindTable
-from rclpy.executors import MultiThreadedExecutor
-from rclpy.lifecycle import Node, State, TransitionCallbackReturn
-
-# The QR code string the robot should navigate to.
-TARGET_QR = "Table2"
+from find_table import FindTable  # Assuming your source is in find_table.py
+from std_msgs.msg import String
 
 
-class robo_waiter(Node):
-    def __init__(self, **kwargs) -> None:
-        super().__init__("robo_waiter", **kwargs)
-        self.node = None
-
-    def on_configure(self, state: State) -> TransitionCallbackReturn:
-        # FindTable no longer takes the target QR here
-        self.node = FindTable()
-        executor = MultiThreadedExecutor()
-        executor.add_node(self.node)
-        self.get_logger().info(
-            f"Node '{self.get_name()}' is in state '{state.label}'. Transitioning to 'configure'"
-        )
-        return TransitionCallbackReturn.SUCCESS
-
-    def on_activate(self, state: State) -> TransitionCallbackReturn:
-        if self.node:
-            # Trigger spinning and storing QR codes
-            self.node.start_search()
-
-        self.get_logger().info(
-            f"Node '{self.get_name()}' is in state '{state.label}'. Transitioning to 'activate'"
-        )
-        return TransitionCallbackReturn.SUCCESS
-
-    def on_deactivate(self, state: State) -> TransitionCallbackReturn:
-        if self.node:
-            # Switch to navigating to the stored QR code
-            self.node.go_to_target(TARGET_QR)
-
-        self.get_logger().info(
-            f"Node '{self.get_name()}' is in state '{state.label}'. Transitioning to 'deactivate'"
-        )
-        return TransitionCallbackReturn.SUCCESS
-
-    def on_shutdown(self, state: State) -> TransitionCallbackReturn:
-        self.get_logger().info(
-            f"Node '{self.get_name()}' is in state '{state.label}'. Transitioning to 'shutdown'"
-        )
-        return TransitionCallbackReturn.SUCCESS
-
-
-def main(args=None) -> None:
+def main(args=None):
     rclpy.init(args=args)
-    lifecycle_node = robo_waiter()
-    rclpy.spin(lifecycle_node)
+
+    # 1. Create a temporary node to listen for the target QR data message
+    trigger_node = rclpy.create_node("qr_main_trigger")
+    trigger_node.get_logger().info("Waiting for target QR data on topic: /target_qr")
+
+    target_data = {"value": None}
+
+    def trigger_callback(msg):
+        target_data["value"] = msg.data
+        trigger_node.get_logger().info(
+            f"Target Received: '{msg.data}'. Starting FindTable..."
+        )
+
+    trigger_node.create_subscription(String, "/target_qr", trigger_callback, 10)
+
+    # 2. Spin until a message is received
+    while rclpy.ok() and target_data["value"] is None:
+        rclpy.spin_once(trigger_node, timeout_sec=0.1)
+
+    # 3. Clean up the trigger node and start the FindTable logic
+    if target_data["value"] is not None:
+        # Instantiate the class from your source
+        finder_node = FindTable(target_qr_data=target_data["value"])
+
+        # Create a thread to spin the node so callbacks (image/camera_info)
+        # can run in the background while find_QR() executes its blocking logic.
+        executor_thread = threading.Thread(
+            target=rclpy.spin, args=(finder_node,), daemon=True
+        )
+        executor_thread.start()
+
+        try:
+            # Entry point to the search and navigation logic
+            finder_node.find_QR()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            finder_node.destroy_node()
+
     rclpy.shutdown()
 
 
