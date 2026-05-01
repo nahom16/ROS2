@@ -1,13 +1,17 @@
 import math
 import threading
+import time
+from dataclasses import dataclass, field
+from typing import Dict, List, Optional, Tuple
 
 import cv2
 import numpy as np
 import rclpy
-from cv_bridge import CvBridge
-from geometry_msgs.msg import PoseStamped
-import tf2_ros
 import tf2_geometry_msgs
+import tf2_ros
+from cv_bridge import CvBridge
+from geometry_msgs.msg import Point, PoseStamped, PoseWithCovarianceStamped
+from nav_msgs.msg import OccupancyGrid
 from rclpy.node import Node
 from sensor_msgs.msg import CameraInfo, Image
 
@@ -15,22 +19,21 @@ from nav2_interface import Nav2Interface
 
 
 # ---------------------------------------------------------------------------
-# Display thread: owns the OpenCV window so imshow/waitKey always run on
-# the same thread, avoiding the crash caused by calling them from ROS callbacks
+# Display thread: owns the OpenCV window — imshow/waitKey must always run on
+# the same thread to avoid crashes from ROS callbacks.
 # ---------------------------------------------------------------------------
 
-def _display_thread_fn(node: 'FindTable'):
+def _display_thread_fn(node: "FindTable"):
     """Reads frames written by the ROS callback and renders them safely."""
     while not node._display_stop.is_set():
         with node._display_lock:
             frame = node._display_frame
 
         if frame is not None:
-            cv2.imshow('QR Finder', frame)
+            cv2.imshow("QR Finder", frame)
 
-        # waitKey drives the GUI event loop — must be called regularly
         key = cv2.waitKey(30)
-        if key == ord('q'):
+        if key == ord("q"):
             break
 
     cv2.destroyAllWindows()
@@ -40,36 +43,83 @@ def _display_thread_fn(node: 'FindTable'):
 # Tuneable constants
 # ---------------------------------------------------------------------------
 
-# Real-world side length of the QR code target (metres)
+# Real-world side length of the QR code (metres)
 QR_REAL_SIZE_M = 0.34
-
-# Angular velocity used when searching (rad/s)
-SEARCH_ANGULAR_VEL = 0.3
 
 # Stop this far in front of the QR code (metres)
 GOAL_STANDOFF_M = 0.4
 
-# How many consecutive detections before we consider the QR "found"
+# Consecutive detections required to consider a QR "confirmed"
 DETECTION_THRESHOLD = 3
 
+# How far apart two QR sightings must be (map frame) to count as the same code (m)
+QR_DEDUP_RADIUS_M = 0.5
+
+# Exploration waypoint grid step (metres) — robot walks a lawnmower pattern
+EXPLORE_STEP_M = 1.5
+
+# How long to wait (s) for a navigation goal to be accepted before moving on
+NAV_TIMEOUT_S = 15.0
+
+# How long to spin in place at each waypoint before moving on (s)
+SPIN_DURATION_S = 6.0
+
+# Angular velocity for in-place scanning spin (rad/s)
+SEARCH_ANGULAR_VEL = 0.4
+
+
+# ---------------------------------------------------------------------------
+# Data types
+# ---------------------------------------------------------------------------
+
+@dataclass
+class QRSighting:
+    """A QR code whose map-frame position has been resolved."""
+    data: str
+    map_x: float
+    map_y: float
+    bbox: np.ndarray          # (4,2) pixel corners at first confirmed detection
+    confirmed: bool = False   # True once DETECTION_THRESHOLD is reached
+
+
+# ---------------------------------------------------------------------------
+# FindTable node
+# ---------------------------------------------------------------------------
 
 class FindTable(Node):
     """
-    ROS2 node that:
-      1. Spins the TurtleBot in place while scanning camera frames for a QR code.
-      2. Once the target QR is found, estimates its pose from the bounding-box and publishes a /goal_pose for Nav2.
+    ROS 2 node responsible for:
+
+    Explore phase (runs continuously until target is found):
+      - Drive the robot through a grid of waypoints covering the environment.
+      - At each waypoint, spin in place so the camera sweeps 360°.
+      - Detect *all* QR codes seen; resolve each to a map-frame pose and store
+        it in ``qr_map`` (keyed by QR data string).
+
+    Navigate phase (triggered by the lifecycle node on_activate):
+      - If the target QR was seen during exploration, navigate directly to it.
+      - Otherwise keep exploring until it is found, then navigate.
+
+    Public interface used by the lifecycle node
+    ──────────────────────────────────────────
+    ``start_exploration()``   – begin background explore + scan loop
+    ``stop_exploration()``    – pause/stop the loop cleanly
+    ``navigate_to_target()``  – go to the target QR (blocks until arrived or
+                                 returns False if target not yet found)
+    ``qr_map``                – dict[str, QRSighting] of every QR seen so far
+    ``target_found``          – True once the target QR is confirmed
     """
 
     def __init__(self, target_qr_data: str):
         super().__init__(
-            'find_table',
+            "find_table",
             parameter_overrides=[
                 rclpy.parameter.Parameter(
-                    'use_sim_time',
+                    "use_sim_time",
                     rclpy.parameter.Parameter.Type.BOOL,
-                    True
+                    True,
                 )
-            ]
+            ],
         )
 
         self._target_qr_data = target_qr_data
@@ -77,23 +127,37 @@ class FindTable(Node):
         self._bridge = CvBridge()
         self._qr_detector = cv2.QRCodeDetector()
 
-        # TF — used to transform goal from base_link 2192 map before publishing
+        # TF — transforms camera-frame poses to map frame for storage
         self._tf_buffer = tf2_ros.Buffer()
         self._tf_listener = tf2_ros.TransformListener(self._tf_buffer, self)
 
-        # State
-        self._qr_found = False
-        self._qr_bbox = None
-        self._detection_count = 0
-        self._search_active = False
-        self._k_mat = None
-        self._dist_coeffs = None
+        # ── camera intrinsics ──────────────────────────────────────────────
+        self._k_mat: Optional[np.ndarray] = None
+        self._dist_coeffs: Optional[np.ndarray] = None
+        self._intrinsics_ready = threading.Event()
 
-        # Thread event: set when the target QR is confirmed
-        self._found_event = threading.Event()
+        # ── QR tracking ───────────────────────────────────────────────────
+        # Detection streak counter, keyed by QR data string
+        self._detection_streak: Dict[str, int] = {}
+        # All confirmed QR sightings, keyed by QR data string
+        self.qr_map: Dict[str, QRSighting] = {}
+        self._qr_map_lock = threading.Lock()
 
-        # Display thread state, callback writes here, display thread reads
-        self._display_frame = None
+        # Set when the *target* QR is confirmed
+        self._target_found_event = threading.Event()
+
+        # ── exploration state ──────────────────────────────────────────────
+        self._explore_active = False
+        self._explore_stop = threading.Event()
+        self._explore_thread: Optional[threading.Thread] = None
+
+        # Current robot pose in map frame (updated by amcl subscription)
+        self._robot_x = 0.0
+        self._robot_y = 0.0
+        self._pose_lock = threading.Lock()
+
+        # ── display thread ─────────────────────────────────────────────────
+        self._display_frame: Optional[np.ndarray] = None
         self._display_lock = threading.Lock()
         self._display_stop = threading.Event()
         self._display_thread = threading.Thread(
@@ -101,227 +165,405 @@ class FindTable(Node):
         )
         self._display_thread.start()
 
-        # Subscriptions
-        self._image_sub = None        # created lazily in find_QR()
-        self._camera_info_sub = self.create_subscription(
+        # ── subscriptions ──────────────────────────────────────────────────
+        self._image_sub = None  # created lazily in start_exploration()
+
+        self.create_subscription(
             CameraInfo,
-            '/camera/camera_info',
+            "/camera/camera_info",
             self._camera_info_callback,
-            10
+            10,
+        )
+
+        self.create_subscription(
+            PoseWithCovarianceStamped,
+            "/amcl_pose",
+            self._amcl_pose_callback,
+            10,
         )
 
         self.get_logger().info(
-            f'FindTable ready — looking for QR data: "{self._target_qr_data}"'
+            f'FindTable ready — target QR: "{self._target_qr_data}"'
         )
 
+    # ── properties ────────────────────────────────────────────────────────
+
+    @property
+    def target_found(self) -> bool:
+        return self._target_found_event.is_set()
+
+    # ── lifecycle-facing public API ────────────────────────────────────────
+
+    def start_exploration(self):
+        """
+        Begin the background explore-and-scan loop.
+        Safe to call multiple times — ignored if already running.
+        """
+        if self._explore_active:
+            return
+
+        self._explore_stop.clear()
+        self._explore_active = True
+
+        if self._image_sub is None:
+            self._image_sub = self.create_subscription(
+                Image,
+                "/camera/image_raw",
+                self._image_callback,
+                10,
+            )
+            self.get_logger().info("Image subscriber started on /camera/image_raw")
+
+        self._explore_thread = threading.Thread(
+            target=self._exploration_loop, daemon=True
+        )
+        self._explore_thread.start()
+        self.get_logger().info("Exploration loop started")
+
+    def stop_exploration(self):
+        """Pause the exploration loop and stop the robot."""
+        self._explore_stop.set()
+        self._explore_active = False
+        self._nav2.stop()
+        if self._explore_thread:
+            self._explore_thread.join(timeout=2.0)
+        self.get_logger().info("Exploration loop stopped")
+
+    def navigate_to_target(self) -> bool:
+        """
+        Navigate to the target QR code.
+
+        If the target has already been confirmed, sends the goal immediately
+        and returns True.  If it has not been seen yet, returns False — the
+        caller should keep the explore loop running and try again later.
+        """
+        with self._qr_map_lock:
+            sighting = self.qr_map.get(self._target_qr_data)
+
+        if sighting is None:
+            self.get_logger().warn("navigate_to_target: target QR not yet seen")
+            return False
+
+        self.get_logger().info(
+            f"Navigating to target QR at map ({sighting.map_x:.2f}, {sighting.map_y:.2f})"
+        )
+        self._nav2.send_goal_pose(
+            x=sighting.map_x,
+            y=sighting.map_y,
+            yaw=0.0,
+            frame_id="map",
+        )
+        return True
+
+    # ── teardown ──────────────────────────────────────────────────────────
+
     def destroy_node(self):
+        self.stop_exploration()
         self._display_stop.set()
         self._display_thread.join(timeout=1.0)
         super().destroy_node()
 
-    # Public entry point
-    def find_QR(self):
-        """
-        Main orchestration method:
-          1. Start the image subscriber.
-          2. Spin the robot while scanning frames.
-          3. When the QR is found, stop and navigate to it.
-        """
-        self.get_logger().info('find_QR: starting image subscriber')
-        self._start_image_subscriber()
+    # ── AMCL pose ─────────────────────────────────────────────────────────
 
-        self.get_logger().info('find_QR: beginning search rotation')
-        self._search_for_QR()
+    def _amcl_pose_callback(self, msg: PoseWithCovarianceStamped):
+        with self._pose_lock:
+            self._robot_x = msg.pose.pose.position.x
+            self._robot_y = msg.pose.pose.position.y
 
-        # _search_for_QR() blocks until _found_event is set by the image callback
-        self.get_logger().info('find_QR: QR found — stopping and navigating')
-        self._nav2.stop()
-        self._go_to_QR(self._qr_bbox)
-
-    # image subscriber
-
-    def _start_image_subscriber(self):
-        """Create the camera image subscription."""
-        self._image_sub = self.create_subscription(
-            Image,
-            '/camera/image_raw',
-            self._image_callback,
-            10
-        )
-        self.get_logger().info('Image subscriber started on /camera/image_raw')
+    # ── camera intrinsics ─────────────────────────────────────────────────
 
     def _camera_info_callback(self, msg: CameraInfo):
-        """Cache camera intrinsics + distortion for PnP."""
-
         if self._k_mat is None:
-            # Intrinsics
             self._k_mat = np.array(msg.k, dtype=np.float64).reshape(3, 3)
-
-            # Distortion coefficients
             self._dist_coeffs = np.array(msg.d, dtype=np.float64)
+            self._intrinsics_ready.set()
+            self.get_logger().info(
+                f"Camera intrinsics cached — fx={self._k_mat[0,0]:.1f} px"
+            )
+
+    # ── exploration loop ──────────────────────────────────────────────────
+
+    def _exploration_loop(self):
+        """
+        Lawnmower-pattern exploration: drive a grid of waypoints, spin at each
+        one to let the camera sweep the scene, then move on.
+
+        The loop exits when:
+          • _explore_stop is set (deactivate / shutdown), or
+          • the target QR is confirmed AND navigate_to_target() succeeds.
+        """
+        waypoints = self._build_waypoint_grid()
+        self.get_logger().info(
+            f"Exploration: {len(waypoints)} waypoints generated"
+        )
+
+        for idx, (wx, wy) in enumerate(waypoints):
+            if self._explore_stop.is_set():
+                break
 
             self.get_logger().info(
-                f"Camera fx = {self._k_mat[0]} px | "
-                f"Distortion = {self._dist_coeffs}"
+                f"Exploration waypoint {idx + 1}/{len(waypoints)}: "
+                f"({wx:.2f}, {wy:.2f})"
             )
 
-    # search by spinning
-    def _search_for_QR(self):
-        """
-        Publish cmd_vel to spin the robot in place until the target QR code
-        is detected by the image callback. Blocks until _found_event is set.
-        """
-        self._search_active = True
-        spin_timer = self.create_timer(5.0, self._spin_callback)
+            # Send the Nav2 goal and wait up to NAV_TIMEOUT_S
+            self._nav2.send_goal_pose(x=wx, y=wy, yaw=0.0, frame_id="map")
+            self._wait_for_arrival(wx, wy, timeout=NAV_TIMEOUT_S)
 
-        self.get_logger().info('Searching — spinning in place...')
-        self._found_event.wait()   # block until image callback sets this
+            if self._explore_stop.is_set():
+                break
 
-        self._search_active = False
-        spin_timer.cancel()
-        self.get_logger().info('Search complete — QR target confirmed')
+            # Spin in place to scan the surroundings
+            self._spin_and_scan(duration=SPIN_DURATION_S)
 
-    def _spin_callback(self):
-        """Timer callback: keep publishing spin velocity while searching."""
-        if self._search_active:
-            self._nav2.send_goal_pose(
-                x=0.0,
-                y=0.0,
-                yaw=3.14,
-                frame_id='camera_link'
+            # If we found the target during the spin, stop exploring
+            if self.target_found:
+                self.get_logger().info(
+                    "Target QR confirmed during exploration — exiting explore loop"
+                )
+                break
+
+        if not self._explore_stop.is_set():
+            self.get_logger().info(
+                "Exploration waypoints exhausted — target not found in this pass"
             )
 
-    # Image callback — QR detection
+    def _build_waypoint_grid(self) -> List[Tuple[float, float]]:
+        """
+        Generate a simple lawnmower grid centred on the robot's current pose.
+        Extend / replace with frontier-based exploration if you have a map topic.
+        """
+        with self._pose_lock:
+            cx, cy = self._robot_x, self._robot_y
+
+        cols = 4   # number of columns in the grid
+        rows = 3   # number of rows
+        step = EXPLORE_STEP_M
+
+        # Offset so the grid is centred around the start
+        x0 = cx - (cols / 2) * step
+        y0 = cy - (rows / 2) * step
+
+        waypoints: List[Tuple[float, float]] = []
+        for row in range(rows):
+            col_range = range(cols) if row % 2 == 0 else range(cols - 1, -1, -1)
+            for col in col_range:
+                waypoints.append((x0 + col * step, y0 + row * step))
+
+        return waypoints
+
+    def _wait_for_arrival(self, tx: float, ty: float, timeout: float):
+        """
+        Poll the robot pose until it is within 0.3 m of the target or timeout.
+        """
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if self._explore_stop.is_set():
+                return
+            with self._pose_lock:
+                dx = self._robot_x - tx
+                dy = self._robot_y - ty
+            if math.hypot(dx, dy) < 0.3:
+                return
+            time.sleep(0.2)
+
+    def _spin_and_scan(self, duration: float):
+        """
+        Publish continuous spin velocity for `duration` seconds, letting the
+        camera sweep the environment while the image callback detects QR codes.
+        """
+        end_time = time.time() + duration
+        while time.time() < end_time:
+            if self._explore_stop.is_set():
+                break
+            self._nav2.spin_in_place(angular_z=SEARCH_ANGULAR_VEL)
+            time.sleep(0.1)
+        self._nav2.stop()
+
+    # ── image callback (QR detection + pose resolution) ───────────────────
+
     def _image_callback(self, msg: Image):
         """
-        Convert ROS image to OpenCV, detect QR codes, check for target.
-        Draws a bounding box overlay and shows it in a live window.
-        Sets _found_event when DETECTION_THRESHOLD consecutive detections occur.
+        Detect *all* QR codes in the frame:
+          • Draw coloured bounding boxes (green = target, orange = other).
+          • On DETECTION_THRESHOLD consecutive frames for any code, resolve its
+            camera-frame pose to map frame via TF and add it to ``qr_map``.
+          • Set _target_found_event when the target code is confirmed.
         """
-        if self._qr_found:
-            return
-
         try:
-            frame = self._bridge.imgmsg_to_cv2(msg, desired_encoding='bgr8')
-        except Exception as e:
-            self.get_logger().error(f'cv_bridge conversion failed: {e}')
+            frame = self._bridge.imgmsg_to_cv2(msg, desired_encoding="bgr8")
+        except Exception as exc:
+            self.get_logger().error(f"cv_bridge error: {exc}")
             return
 
-        data, bbox, _ = self._qr_detector.detectAndDecode(frame)
-
-        # Work on a copy so the original frame is untouched
         display = frame.copy()
 
-        if bbox is not None:
-            corners = bbox.reshape(4, 2).astype(int)
+        # detectAndDecodeMulti finds *all* QR codes in one call
+        ok, decoded_list, bboxes, _ = self._qr_detector.detectAndDecodeMulti(frame)
 
-            if data == self._target_qr_data:
-                # Target QR — green box + label
-                self._detection_count += 1
-                color = (0, 255, 0)
-                label = f'TARGET ({self._detection_count}/{DETECTION_THRESHOLD}): {data}'
-            else:
-                # Wrong QR code labeled with orange box
-                color = (0, 165, 255)
-                label = f'QR (not target): {data}' if data else 'QR (unreadable)'
+        seen_this_frame: set = set()
 
-            # Draw the four edges of the bounding box
-            cv2.polylines(display, [corners], isClosed=True,
-                          color=color, thickness=2)
+        if ok and bboxes is not None:
+            for data, bbox in zip(decoded_list, bboxes):
+                if not data:
+                    continue  # unreadable QR — skip
 
-            # Label above the top-left corner
-            text_origin = (corners[0][0], corners[0][1] - 10)
-            cv2.putText(display, label, text_origin,
-                        fontFace=cv2.FONT_HERSHEY_SIMPLEX,
-                        fontScale=0.6, color=color, thickness=2)
+                corners = bbox.reshape(4, 2).astype(int)
+                seen_this_frame.add(data)
+                is_target = data == self._target_qr_data
 
-            if data == self._target_qr_data and self._detection_count >= DETECTION_THRESHOLD:
-                self._qr_found = True
-                self._qr_bbox = corners.astype(float)
-                self._found_event.set()
-        else:
-            # Reset streak on miss
-            self._detection_count = 0
+                # Increment streak
+                self._detection_streak[data] = (
+                    self._detection_streak.get(data, 0) + 1
+                )
+                streak = self._detection_streak[data]
 
-        # Hand the annotated frame to the display thread
+                # Colour coding
+                if is_target:
+                    color = (0, 255, 0)
+                    label = (
+                        f"TARGET ({streak}/{DETECTION_THRESHOLD}): {data}"
+                    )
+                else:
+                    color = (0, 165, 255)
+                    label = f"QR: {data} ({streak}/{DETECTION_THRESHOLD})"
+
+                cv2.polylines(
+                    display, [corners], isClosed=True, color=color, thickness=2
+                )
+                cv2.putText(
+                    display,
+                    label,
+                    (corners[0][0], corners[0][1] - 10),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.6,
+                    color,
+                    2,
+                )
+
+                # Confirm once streak threshold is reached
+                if streak >= DETECTION_THRESHOLD:
+                    with self._qr_map_lock:
+                        already_logged = data in self.qr_map
+
+                    if not already_logged:
+                        map_pose = self._resolve_to_map(
+                            corners.astype(np.float32), msg.header.stamp
+                        )
+                        if map_pose is not None:
+                            mx, my = map_pose
+                            sighting = QRSighting(
+                                data=data,
+                                map_x=mx,
+                                map_y=my,
+                                bbox=corners.astype(float),
+                                confirmed=True,
+                            )
+                            with self._qr_map_lock:
+                                self.qr_map[data] = sighting
+
+                            self.get_logger().info(
+                                f'QR confirmed: "{data}" → map ({mx:.3f}, {my:.3f})'
+                            )
+
+                            if is_target:
+                                self._target_found_event.set()
+                                self.get_logger().info(
+                                    "*** TARGET QR FOUND — notifying lifecycle node ***"
+                                )
+
+        # Reset streaks for codes not seen this frame
+        for key in list(self._detection_streak.keys()):
+            if key not in seen_this_frame:
+                self._detection_streak[key] = 0
+
+        # Overlay QR map summary in top-left corner
+        with self._qr_map_lock:
+            summary = list(self.qr_map.keys())
+        for i, label in enumerate(summary):
+            colour = (0, 255, 0) if label == self._target_qr_data else (0, 165, 255)
+            cv2.putText(
+                display,
+                f"[saved] {label}",
+                (10, 25 + i * 22),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.55,
+                colour,
+                2,
+            )
+
         with self._display_lock:
             self._display_frame = display
 
-    # Order the points of q cube so that each vertex remains consistent
-    def order_points(self, pts):
-        # pts: (4,2)
-        rect = np.zeros((4, 2), dtype="float32")
+    # ── pose resolution via TF + solvePnP ────────────────────────────────
 
-        s = pts.sum(axis=1)
-        diff = np.diff(pts, axis=1)
-
-        rect[0] = pts[np.argmin(s)]     # top-left
-        rect[2] = pts[np.argmax(s)]     # bottom-right
-        rect[1] = pts[np.argmin(diff)]  # top-right
-        rect[3] = pts[np.argmax(diff)]  # bottom-left
-
-        return rect
-
-    def _go_to_QR(self, bbox: np.ndarray):
+    def _resolve_to_map(
+        self, corners: np.ndarray, stamp
+    ) -> Optional[Tuple[float, float]]:
         """
-        Estimate QR pose using solvePnP instead of pinhole approximation.
+        Given the pixel bounding-box corners of a QR code, use solvePnP to
+        estimate its pose in the camera frame, then transform to map frame via TF.
+
+        Returns (map_x, map_y) or None on failure.
         """
+        # Wait for intrinsics (should already be available, but be safe)
+        if not self._intrinsics_ready.wait(timeout=2.0):
+            self.get_logger().warn("Intrinsics not yet available — skipping pose resolve")
+            return None
 
-        if self._k_mat is None:
-            self.get_logger().warn("Waiting for camera intrinsics...")
+        half = QR_REAL_SIZE_M / 2.0
+        object_points = np.array(
+            [
+                [-half, -half, 0.0],
+                [half, -half, 0.0],
+                [half, half, 0.0],
+                [-half, half, 0.0],
+            ],
+            dtype=np.float32,
+        )
 
-            while self._k_mat is None:
-                rclpy.spin_once(self, timeout_sec=0.1)
+        image_points = self._order_points(corners)
+        dist = self._dist_coeffs.reshape(-1, 1)
 
-            self.get_logger().info("Camera intrinsics received")
-
-        # Define 3D points of QR
-        half_size = QR_REAL_SIZE_M / 2.0
-
-        object_points = np.array([
-            [-half_size, -half_size, 0.0],  # top-left
-            [ half_size, -half_size, 0.0],  # top-right
-            [ half_size,  half_size, 0.0],  # bottom-right
-            [-half_size,  half_size, 0.0],  # bottom-left
-        ], dtype=np.float32)
-
-        # Image points (from detector)
-        image_points = self.order_points(bbox.astype(np.float32))
-
-        dist_coeffs = self._dist_coeffs.reshape(-1, 1)
-
-        # Solve PnP to find position of qr code
-        success, rvec, tvec = cv2.solvePnP(
+        ok, rvec, tvec = cv2.solvePnP(
             object_points,
             image_points,
             self._k_mat,
-            dist_coeffs,
-            flags=cv2.SOLVEPNP_ITERATIVE
+            dist,
+            flags=cv2.SOLVEPNP_ITERATIVE,
         )
+        if not ok:
+            self.get_logger().warn("solvePnP failed — QR pose not resolved")
+            return None
 
-        if not success:
-            self.get_logger().error("solvePnP failed")
-            return
+        # Camera-frame convention → ROS convention
+        x_cam = float(tvec[2]) - GOAL_STANDOFF_M          # depth (forward)
+        y_cam = -float(tvec[0]) - GOAL_STANDOFF_M         # left/right
 
+        # Build a PoseStamped in camera_link frame
+        ps = PoseStamped()
+        ps.header.stamp = stamp
+        ps.header.frame_id = "camera_link"
+        ps.pose.position.x = x_cam
+        ps.pose.position.y = y_cam
+        ps.pose.position.z = 0.0
+        ps.pose.orientation.w = 1.0
 
-        # tvec is QR position in camera frame
-        self.get_logger().info(
-            f"PnP pose (camera frame) → x={tvec[0]}, y={tvec[1]}, z={tvec[2]}"
-        )
+        try:
+            ps_map = self._tf_buffer.transform(ps, "map", timeout=rclpy.duration.Duration(seconds=1.0))
+            return ps_map.pose.position.x, ps_map.pose.position.y
+        except Exception as exc:
+            self.get_logger().warn(f"TF transform camera_link→map failed: {exc}")
+            return None
 
-        # tvec uses different conventions than ROS
-        x_cam = float(tvec[2])
-        y_cam = -1 * float(tvec[0])
-        yaw_cam = math.atan2(y_cam, x_cam)
-
-        if x_cam > GOAL_STANDOFF_M:
-            x_cam = x_cam - GOAL_STANDOFF_M         # forward
-
-
-        self._nav2.send_goal_pose(
-            x=x_cam,
-            y=y_cam,
-            yaw=yaw_cam,
-            frame_id='camera_link'
-        )
-
+    @staticmethod
+    def _order_points(pts: np.ndarray) -> np.ndarray:
+        """Return corners as (top-left, top-right, bottom-right, bottom-left)."""
+        rect = np.zeros((4, 2), dtype="float32")
+        s = pts.sum(axis=1)
+        diff = np.diff(pts, axis=1)
+        rect[0] = pts[np.argmin(s)]
+        rect[2] = pts[np.argmax(s)]
+        rect[1] = pts[np.argmin(diff)]
+        rect[3] = pts[np.argmax(diff)]
+        return rect
