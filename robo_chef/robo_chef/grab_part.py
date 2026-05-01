@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
 """
 grab_part.py — Listens for orders on /make_order, moves the UR3e arm
-to grab each part and place it on the TurtleBot, then signals /make_done.
+to each item position, then to the drop-off point.
 
 Requires: ur_control.launch.py and ur_moveit.launch.py both running.
-
-Uses MultiThreadedExecutor to avoid 'Executor is already spinning' error.
 """
 
 import time
@@ -26,35 +24,61 @@ from moveit_msgs.msg import (
 )
 
 # ====================================================================
-#  Joint positions for each part
-#  Keys = part IDs (matching what the state machine sends)
-#  Values = dict of named waypoints the arm moves through
-#
+#  Item positions — joint angles for each item location
 #  Joint order: [elbow, shoulder_lift, shoulder_pan,
 #                wrist_1, wrist_2, wrist_3]
-#
-#  TODO: Replace these with real measured positions
 # ====================================================================
 
-PART_POSITIONS = {
-    1: {
-        "above": [1.934, -3.4437, -1.3308, 3.1537, -1.7107, 0.1889],
-        "grab":  [1.934, -3.4437, -1.2308, 3.1537, -1.7107, 0.1889],
-        "place": [1.500, -2.800,  -1.0000, 2.800,  -1.5000, 0.0000],
-    },
-    3: {
-        "above": [1.800, -3.200, -1.4000, 3.000, -1.6000, 0.2000],
-        "grab":  [1.800, -3.200, -1.3000, 3.000, -1.6000, 0.2000],
-        "place": [1.500, -2.800, -1.0000, 2.800, -1.5000, 0.0000],
-    },
-    5: {
-        "above": [1.700, -3.100, -1.5000, 2.900, -1.5500, 0.1500],
-        "grab":  [1.700, -3.100, -1.4000, 2.900, -1.5500, 0.1500],
-        "place": [1.500, -2.800, -1.0000, 2.800, -1.5000, 0.0000],
-    },
+ITEM_POSITIONS = {
+    1: [-1.6096272468566895, 0.9381958681293945, 0.30346232652664185,
+                   3.7936388689228515, -0.2516873518573206, -0.2567537466632288],
+    2: [-0.4550137221813202, 0.6252872186848144, 0.2944689691066742,
+        2.9403835970112304, -1.8513692061053675, -0.011817757283345998],
+    3: [-1.2511423826217651, 1.036999149913452, -0.3537786642657679,
+        3.392552538509033, -1.2652776877032679, -0.011839214955465138],
 }
 
-HOME = [1.934, -3.4437, -1.3308, 3.1537, -1.7107, 0.1889]
+
+ITEM_HOOK ={
+    1: [-1.1972917318344116, 0.7871956068226318, 0.703270435333252,
+                  3.469653292293213, -0.8008773962603968, -0.7105262915240687],
+    2: [-0.4550137221813202, 0.6252872186848144, 0.2944689691066742,
+        2.9403835970112304, -1.8513692061053675, -0.011817757283345998],
+    3: [-1.2511423826217651, 1.036999149913452, -0.3537786642657679,
+        3.392552538509033, -1.2652776877032679, -0.011839214955465138],
+}
+
+ITEM_LIFT = {
+    1: [-1.2265785932540894, 0.5146543222614746, 0.6995487213134766,
+                3.6115328508564453, -0.8649733702289026, -0.710545841847555],
+    2: [-0.4550137221813202, 0.6252872186848144, 0.2944689691066742,
+        2.9403835970112304, -1.8513692061053675, -0.011817757283345998],
+    3: [-1.2511423826217651, 1.036999149913452, -0.3537786642657679,
+        3.392552538509033, -1.2652776877032679, -0.011839214955465138],
+}
+
+- -1.756966471672058
+- 0.4571234422871093
+- 2.000765800476074
+- 5.64020715931014
+- -1.2380083242999476
+- 0.29052484035491943
+
+
+ITEM_DROP = {
+     1: [-1.756966471672058, 0.4571234422871093, 2.000765800476074,
+                5.64020715931014, -1.2380083242999476, 0.29052484035491943],
+    2: [-0.4550137221813202, 0.6252872186848144, 0.2944689691066742,
+        2.9403835970112304, -1.8513692061053675, -0.011817757283345998],
+    3: [-1.2511423826217651, 1.036999149913452, -0.3537786642657679,
+        3.392552538509033, -1.2652776877032679, -0.011839214955465138],
+}
+
+DROP_OFF = [ -1.2509628534317017,
+ 0.4605991083332519,
+ 2.0182671546936035,
+3.7386953073688964,
+-0.3476527372943323,0.2669454514980316]
 
 JOINT_NAMES = [
     "elbow_joint",
@@ -71,10 +95,8 @@ class GrabPart(Node):
         super().__init__("grab_part")
         self.get_logger().info("[DEBUG] GrabPart node __init__ starting...")
 
-        # Use ReentrantCallbackGroup so callbacks can run concurrently
         self.callback_group = ReentrantCallbackGroup()
 
-        # MoveGroup action client
         self.action_client = ActionClient(
             self, MoveGroup, "/move_action",
             callback_group=self.callback_group
@@ -83,122 +105,101 @@ class GrabPart(Node):
         self.action_client.wait_for_server()
         self.get_logger().info("[DEBUG] Connected to /move_action server!")
 
-        # Subscribe to orders from state machine
         self.order_sub = self.create_subscription(
             String, "/make_order", self.order_callback, 10,
             callback_group=self.callback_group
         )
         self.get_logger().info("[DEBUG] Subscribed to /make_order")
 
-        # Publish when done making
         self.done_pub = self.create_publisher(String, "/make_done", 10)
         self.get_logger().info("[DEBUG] Publisher created for /make_done")
 
-        self.get_logger().info("[DEBUG] GrabPart node fully initialized. Waiting for orders...")
+        self.get_logger().info("[DEBUG] GrabPart node ready. Waiting for orders...")
 
     def order_callback(self, msg):
-        """
-        Receives an order string like "1, 3, 5, table 2"
-        Parses out the part IDs and grabs each one.
-        Runs the blocking work in a separate thread so we don't block the executor.
-        """
         self.get_logger().info(f"[DEBUG] ===== ORDER RECEIVED =====")
         self.get_logger().info(f"[DEBUG] Raw message: '{msg.data}'")
-
-        # Run the blocking grab sequence in a separate thread
         thread = threading.Thread(target=self.process_order, args=(msg.data,))
         thread.start()
 
     def process_order(self, order_string):
-        """
-        Processes the order in a separate thread to avoid blocking the executor.
-        """
-        self.get_logger().info(f"[DEBUG] Processing order in background thread...")
-
         items = order_string.split(",")
-        self.get_logger().info(f"[DEBUG] Split items: {items}")
-
         parts = [int(x.strip()) for x in items[:-1]]
         table = items[-1].strip()
 
-        self.get_logger().info(f"[DEBUG] Parsed parts: {parts}")
-        self.get_logger().info(f"[DEBUG] Parsed table: {table}")
+        self.get_logger().info(f"[DEBUG] Parts to grab: {parts}")
+        self.get_logger().info(f"[DEBUG] Deliver to: {table}")
 
         for i, part_id in enumerate(parts):
-            self.get_logger().info(f"[DEBUG] --- Starting part {i+1}/{len(parts)}: part_id={part_id} ---")
-            success = self.grab_and_place(part_id)
-            if not success:
-                self.get_logger().error(f"[DEBUG] FAILED on part {part_id}. Aborting order.")
-                return
-            self.get_logger().info(f"[DEBUG] --- Finished part {i+1}/{len(parts)}: part_id={part_id} ---")
+            self.get_logger().info(f"[DEBUG] --- Item {i+1}/{len(parts)}: part_id={part_id} ---")
 
-        self.get_logger().info(f"[DEBUG] ===== ALL PARTS DONE =====")
-        self.get_logger().info(f"[DEBUG] Publishing to /make_done...")
+            if part_id not in ITEM_POSITIONS:
+                self.get_logger().error(f"[DEBUG] Unknown item {part_id}. Known items: {list(ITEM_POSITIONS.keys())}")
+                continue
+
+            # Move to item position
+            self.get_logger().info(f"[DEBUG] Moving to item {part_id} position...")
+            success = self.move_to(f"Item {part_id}", ITEM_POSITIONS[part_id])
+            if not success:
+                self.get_logger().error(f"[DEBUG] Failed to reach item {part_id}. Skipping.")
+                continue
+            time.sleep(1)
+
+            self.get_logger().info(f"[DEBUG] Hooking item {part_id} position...")
+            success = self.move_to(f"Item {part_id}", ITEM_HOOK[part_id])
+            if not success:
+                self.get_logger().error(f"[DEBUG] Failed to reach item {part_id}. Skipping.")
+                continue
+            time.sleep(1)
+
+            self.get_logger().info(f"[DEBUG] Lifting item {part_id} position...")
+            success = self.move_to(f"Item {part_id}", ITEM_LIFT[part_id])
+            if not success:
+                self.get_logger().error(f"[DEBUG] Failed to reach item {part_id}. Skipping.")
+                continue
+            time.sleep(1)
+            # TODO: grab the item here (gripper close)
+
+            # Move to drop-off
+            self.get_logger().info(f"[DEBUG] Moving to drop-off...")
+            success = self.move_to("Drop-off", DROP_OFF)
+            if not success:
+                self.get_logger().error(f"[DEBUG] Failed to reach drop-off. Skipping.")
+                continue
+            time.sleep(1)
+
+            self.get_logger().info(f"[DEBUG] Dropping item {part_id} position...")
+            success = self.move_to(f"Item {part_id}", ITEM_DROP[part_id])
+            if not success:
+                self.get_logger().error(f"[DEBUG] Failed to reach item {part_id}. Skipping.")
+                continue
+            time.sleep(1)
+
+            self.get_logger().info(f"[DEBUG] Item {part_id} done!")
+
+        self.get_logger().info(f"[DEBUG] ===== ALL ITEMS DONE =====")
         done_msg = String()
         done_msg.data = "done"
         self.done_pub.publish(done_msg)
-        self.get_logger().info(f"[DEBUG] Published 'done' to /make_done. Order complete!")
+        self.get_logger().info(f"[DEBUG] Published 'done' to /make_done")
 
-    def grab_and_place(self, part_id):
-        """
-        Moves the arm through the pick-and-place sequence for one part.
-        """
-        if part_id not in PART_POSITIONS:
-            self.get_logger().error(f"[DEBUG] Unknown part ID: {part_id}. Known parts: {list(PART_POSITIONS.keys())}")
-            return False
-
-        positions = PART_POSITIONS[part_id]
-        self.get_logger().info(f"[DEBUG] Found positions for part {part_id}")
-
-        steps = [
-            ("above part",         positions["above"]),
-            ("grab part",          positions["grab"]),
-            # TODO: activate gripper here
-            ("lift above part",    positions["above"]),
-            ("place on turtlebot", positions["place"]),
-            # TODO: release gripper here
-            ("return home",        HOME),
-        ]
-
-        for step_num, (step_name, joint_angles) in enumerate(steps, 1):
-            self.get_logger().info(f"[DEBUG]   Step {step_num}/{len(steps)}: '{step_name}'")
-            self.get_logger().info(f"[DEBUG]   Target joints: {joint_angles}")
-
-            success = self.move_to(joint_angles)
-
-            if not success:
-                self.get_logger().error(f"[DEBUG]   Step '{step_name}' FAILED!")
-                return False
-
-            self.get_logger().info(f"[DEBUG]   Step '{step_name}' SUCCEEDED")
-            time.sleep(0.5)
-
-        self.get_logger().info(f"[DEBUG] Part {part_id} grab-and-place complete!")
-        return True
-
-    def move_to(self, joint_angles):
-        """
-        Sends a joint-space goal to MoveGroup and waits for the result.
-        Uses events instead of spin_until_future_complete to avoid
-        the 'Executor is already spinning' error.
-        """
-        self.get_logger().info(f"[DEBUG]     move_to() called")
-        self.get_logger().info(f"[DEBUG]     Building MotionPlanRequest...")
+    def move_to(self, name, joint_angles):
+        self.get_logger().info(f"[DEBUG]   move_to('{name}') called")
 
         request = MotionPlanRequest()
         request.group_name = "ur_manipulator"
         request.num_planning_attempts = 10
         request.allowed_planning_time = 5.0
-        request.max_velocity_scaling_factor = 0.3
-        request.max_acceleration_scaling_factor = 0.3
+        request.max_velocity_scaling_factor = 0.1
+        request.max_acceleration_scaling_factor = 0.1
         request.workspace_parameters.header.frame_id = "base_link"
         request.workspace_parameters.min_corner = Vector3(x=-1.0, y=-1.0, z=-1.0)
         request.workspace_parameters.max_corner = Vector3(x=1.0, y=1.0, z=1.0)
 
         constraints = Constraints()
-        for name, angle in zip(JOINT_NAMES, joint_angles):
+        for joint_name, angle in zip(JOINT_NAMES, joint_angles):
             jc = JointConstraint()
-            jc.joint_name = name
+            jc.joint_name = joint_name
             jc.position = angle
             jc.tolerance_above = 0.01
             jc.tolerance_below = 0.01
@@ -213,10 +214,8 @@ class GrabPart(Node):
         goal.planning_options.replan_attempts = 5
         goal.planning_options.planning_scene_diff.is_diff = True
 
-        # Send goal and wait using threading Event (not spin_until_future_complete)
-        self.get_logger().info(f"[DEBUG]     Sending goal to /move_action...")
+        self.get_logger().info(f"[DEBUG]   Sending goal to /move_action...")
 
-        # Step 1: Send the goal
         goal_event = threading.Event()
         goal_handle = None
 
@@ -230,16 +229,15 @@ class GrabPart(Node):
         goal_event.wait(timeout=30.0)
 
         if goal_handle is None:
-            self.get_logger().error(f"[DEBUG]     Timed out waiting for goal response!")
+            self.get_logger().error(f"[DEBUG]   Timed out waiting for goal response!")
             return False
 
         if not goal_handle.accepted:
-            self.get_logger().error(f"[DEBUG]     Goal REJECTED by MoveGroup!")
+            self.get_logger().error(f"[DEBUG]   Goal REJECTED by MoveGroup!")
             return False
 
-        self.get_logger().info(f"[DEBUG]     Goal accepted. Waiting for result...")
+        self.get_logger().info(f"[DEBUG]   Goal accepted. Waiting for execution...")
 
-        # Step 2: Wait for the result
         result_event = threading.Event()
         result_wrapper = [None]
 
@@ -252,15 +250,15 @@ class GrabPart(Node):
         result_event.wait(timeout=60.0)
 
         if result_wrapper[0] is None:
-            self.get_logger().error(f"[DEBUG]     Timed out waiting for motion result!")
+            self.get_logger().error(f"[DEBUG]   Timed out waiting for result!")
             return False
 
         error_code = result_wrapper[0].result.error_code.val
         if error_code == MoveItErrorCodes.SUCCESS:
-            self.get_logger().info(f"[DEBUG]     Motion SUCCEEDED (code: {error_code})")
+            self.get_logger().info(f"[DEBUG]   Reached {name}!")
             return True
         else:
-            self.get_logger().error(f"[DEBUG]     Motion FAILED (code: {error_code})")
+            self.get_logger().error(f"[DEBUG]   Failed to reach {name}. Error code: {error_code}")
             return False
 
 
@@ -269,14 +267,13 @@ def main(args=None):
     node = GrabPart()
     node.get_logger().info("[DEBUG] GrabPart node spinning...")
 
-    # Use MultiThreadedExecutor so callbacks can run concurrently
     executor = MultiThreadedExecutor(num_threads=4)
     executor.add_node(node)
 
     try:
         executor.spin()
     except KeyboardInterrupt:
-        node.get_logger().info("[DEBUG] KeyboardInterrupt — shutting down")
+        node.get_logger().info("[DEBUG] Shutting down")
     finally:
         node.destroy_node()
         rclpy.shutdown()
@@ -284,3 +281,4 @@ def main(args=None):
 
 if __name__ == "__main__":
     main()
+
