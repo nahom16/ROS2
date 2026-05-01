@@ -58,7 +58,7 @@ from rclpy.executors import MultiThreadedExecutor
 from rclpy.lifecycle import Node, State, TransitionCallbackReturn
 
 # ── mission target ────────────────────────────────────────────────────────────
-TARGET_QR = "Table2"
+TARGET_QR = "Table3"
 
 # How often the active-state mission loop checks whether to navigate (seconds)
 MISSION_TICK_S = 2.0

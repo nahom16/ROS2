@@ -56,16 +56,7 @@ STATE_LABELS = {
 MANAGED_NODE = "robo_waiter"
 
 HELP_TEXT = """
-╔══════════════════════════════════════════════════╗
-║         robo_waiter  Lifecycle  Test  Node       ║
-╠══════════════════════════════════════════════════╣
-║  c  →  configure   (unconfigured → inactive)     ║
-║  a  →  activate    (inactive     → active)       ║
-║  d  →  deactivate  (active       → inactive)     ║
-║  s  →  shutdown    (any state    → finalized)    ║
-║  q  →  query current lifecycle state             ║
-║  x  →  exit this test node                       ║
-╚══════════════════════════════════════════════════╝
+Start now
 """
 
 

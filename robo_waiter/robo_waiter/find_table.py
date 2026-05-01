@@ -537,8 +537,8 @@ class FindTable(Node):
             return None
 
         # Camera-frame convention → ROS convention
-        x_cam = float(tvec[2])          # depth (forward)
-        y_cam = -float(tvec[0])         # left/right
+        x_cam = float(tvec[2]) - GOAL_STANDOFF_M          # depth (forward)
+        y_cam = -float(tvec[0]) - GOAL_STANDOFF_M         # left/right
 
         # Build a PoseStamped in camera_link frame
         ps = PoseStamped()
