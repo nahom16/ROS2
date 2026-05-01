@@ -48,8 +48,8 @@ class StateMachine(Node):
         # topics for sending commands out
         self.state_pub = self.create_publisher(String, '/robot_state', 10)
         self.make_pub = self.create_publisher(String, '/make_order', 10)
-        self.deliver_pub = self.create_publisher(String, '/deliver_order', 10)
-        self.get_logger().info('[DEBUG] Publishers created for /robot_state, /make_order, /deliver_order')
+        self.deliver_pub = self.create_publisher(String, '/target_qr', 10)
+        self.get_logger().info('[DEBUG] Publishers created for /robot_state, /make_order, /target_qr')
 
         # check state once per second
         self.timer = self.create_timer(1.0, self.run_loop)
