@@ -14,8 +14,9 @@ import threading
 import rclpy
 from rclpy.node import Node
 from std_msgs.msg import String
-from flask import Flask, request, jsonify
 
+
+from flask import Flask, request, jsonify, send_file
 app = Flask(__name__)
 
 # Global reference to the ROS node (set in main)
@@ -79,6 +80,9 @@ def place_order():
     order_str = ros_node.publish_order(items, table)
     return jsonify({"status": "ok", "order": order_str})
 
+@app.route("/") 
+def serve_ui(): 
+    return send_file("order_ui.html")
 
 @app.route("/status", methods=["GET"])
 def get_status():
