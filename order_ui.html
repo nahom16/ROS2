@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>roboChef — Order</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg:        #1a1008;
+      --surface:   #2b1d0e;
+      --surface2:  #3a2610;
+      --accent:    #e8a020;
+      --accent2:   #c67c10;
+      --text:      #f5e6cc;
+      --muted:     #9e8060;
+      --radius:    10px;
+    }
+
+    body {
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 24px 16px 48px;
+    }
+
+    header {
+      text-align: center;
+      margin-bottom: 32px;
+    }
+
+    header h1 {
+      font-size: 2rem;
+      font-weight: 800;
+      letter-spacing: 0.04em;
+      color: var(--accent);
+    }
+
+    header p {
+      color: var(--muted);
+      font-size: 0.9rem;
+      margin-top: 4px;
+    }
+
+    .card {
+      background: var(--surface);
+      border-radius: var(--radius);
+      padding: 24px;
+      width: 100%;
+      max-width: 460px;
+      margin-bottom: 20px;
+    }
+
+    .card h2 {
+      font-size: 0.75rem;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin-bottom: 16px;
+    }
+
+    /* Items */
+    .item-list { display: flex; flex-direction: column; gap: 10px; }
+
+    .item-label {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      background: var(--surface2);
+      border-radius: var(--radius);
+      padding: 14px 16px;
+      cursor: pointer;
+      transition: background 0.15s;
+      user-select: none;
+    }
+
+    .item-label:hover { background: #452f18; }
+
+    .item-label input[type="checkbox"] { display: none; }
+
+    .toggle {
+      width: 44px;
+      height: 24px;
+      background: #4a3520;
+      border-radius: 12px;
+      position: relative;
+      flex-shrink: 0;
+      transition: background 0.2s;
+    }
+
+    .toggle::after {
+      content: '';
+      position: absolute;
+      width: 18px;
+      height: 18px;
+      background: var(--muted);
+      border-radius: 50%;
+      top: 3px;
+      left: 3px;
+      transition: transform 0.2s, background 0.2s;
+    }
+
+    .item-label input:checked + .toggle {
+      background: var(--accent2);
+    }
+
+    .item-label input:checked + .toggle::after {
+      transform: translateX(20px);
+      background: var(--accent);
+    }
+
+    .item-name {
+      font-size: 1rem;
+      font-weight: 600;
+    }
+
+    /* Table select */
+    select {
+      width: 100%;
+      background: var(--surface2);
+      color: var(--text);
+      border: 1px solid #5a3e22;
+      border-radius: var(--radius);
+      padding: 12px 14px;
+      font-size: 1rem;
+      appearance: none;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' stroke='%23e8a020' stroke-width='1.8' fill='none' stroke-linecap='round'/%3E%3C/svg%3E");
+      background-repeat: no-repeat;
+      background-position: right 14px center;
+      cursor: pointer;
+    }
+
+    select:focus { outline: 2px solid var(--accent); }
+
+    /* Button */
+    button#place-order {
+      width: 100%;
+      max-width: 460px;
+      background: var(--accent);
+      color: #1a1008;
+      font-size: 1rem;
+      font-weight: 800;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      border: none;
+      border-radius: var(--radius);
+      padding: 16px;
+      cursor: pointer;
+      transition: background 0.15s, opacity 0.15s;
+    }
+
+    button#place-order:hover:not(:disabled) { background: #f0b040; }
+
+    button#place-order:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    /* Confirmation */
+    #confirmation {
+      display: none;
+      width: 100%;
+      max-width: 460px;
+      margin-top: 16px;
+      background: #1a3320;
+      border: 1px solid #2a6040;
+      border-radius: var(--radius);
+      padding: 14px 18px;
+      color: #7de0a8;
+      font-size: 0.95rem;
+      text-align: center;
+    }
+
+    #confirmation.error {
+      background: #331a1a;
+      border-color: #662222;
+      color: #e07070;
+    }
+
+    /* Status */
+    .status-dot {
+      display: inline-block;
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: var(--muted);
+      margin-right: 8px;
+      vertical-align: middle;
+      transition: background 0.3s;
+    }
+
+    .status-dot.active { background: #4de080; }
+    .status-dot.busy   { background: var(--accent); }
+    .status-dot.error  { background: #e05050; }
+
+    #status-text {
+      font-size: 0.9rem;
+      color: var(--text);
+      vertical-align: middle;
+    }
+
+    #status-raw {
+      margin-top: 10px;
+      background: var(--bg);
+      border-radius: 6px;
+      padding: 10px 12px;
+      font-family: monospace;
+      font-size: 0.8rem;
+      color: var(--muted);
+      word-break: break-all;
+      min-height: 36px;
+    }
+  </style>
+</head>
+<body>
+
+  <header>
+    <h1>roboChef</h1>
+    <p>Automated kitchen &bull; Fresh every time</p>
+  </header>
+
+  <!-- Items -->
+  <div class="card">
+    <h2>Select Items</h2>
+    <div class="item-list">
+      <label class="item-label">
+        <input type="checkbox" id="item1" value="1" />
+        <span class="toggle"></span>
+        <span class="item-name">Item 1</span>
+      </label>
+      <label class="item-label">
+        <input type="checkbox" id="item2" value="2" />
+        <span class="toggle"></span>
+        <span class="item-name">Item 2</span>
+      </label>
+      <label class="item-label">
+        <input type="checkbox" id="item3" value="3" />
+        <span class="toggle"></span>
+        <span class="item-name">Item 3</span>
+      </label>
+    </div>
+  </div>
+
+  <!-- Table -->
+  <div class="card">
+    <h2>Table Number</h2>
+    <select id="table-select">
+      <option value="1">Table 1</option>
+      <option value="2">Table 2</option>
+      <option value="3">Table 3</option>
+      <option value="4">Table 4</option>
+      <option value="5">Table 5</option>
+    </select>
+  </div>
+
+  <!-- Place Order -->
+  <button id="place-order">Place Order</button>
+
+  <!-- Confirmation -->
+  <div id="confirmation"></div>
+
+  <!-- Robot Status -->
+  <div class="card" style="margin-top: 20px;">
+    <h2>Robot Status</h2>
+    <div>
+      <span class="status-dot" id="status-dot"></span>
+      <span id="status-text">Connecting...</span>
+    </div>
+    <div id="status-raw">—</div>
+  </div>
+
+  <script>
+    const btn = document.getElementById('place-order');
+    const confirmation = document.getElementById('confirmation');
+    const statusDot = document.getElementById('status-dot');
+    const statusText = document.getElementById('status-text');
+    const statusRaw = document.getElementById('status-raw');
+
+    // Place order
+    btn.addEventListener('click', async () => {
+      const items = Array.from(document.querySelectorAll('.item-list input:checked'))
+        .map(cb => parseInt(cb.value));
+
+      if (items.length === 0) {
+        showConfirmation('Please select at least one item.', true);
+        return;
+      }
+
+      const table = parseInt(document.getElementById('table-select').value);
+
+      btn.disabled = true;
+      confirmation.style.display = 'none';
+
+      try {
+        const res = await fetch('http://localhost:5000/order', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ items, table }),
+        });
+
+        if (!res.ok) throw new Error(`Server responded with ${res.status}`);
+
+        const itemList = items.join(', ');
+        showConfirmation(`Order placed! Items ${itemList} heading to Table ${table}.`, false);
+
+        // Uncheck items after successful order
+        document.querySelectorAll('.item-list input:checked').forEach(cb => cb.checked = false);
+      } catch (err) {
+        showConfirmation(`Failed to place order: ${err.message}`, true);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    function showConfirmation(msg, isError) {
+      confirmation.textContent = msg;
+      confirmation.className = isError ? 'error' : '';
+      confirmation.style.display = 'block';
+    }
+
+    // Status polling
+    async function pollStatus() {
+      try {
+        const res = await fetch('http://localhost:5000/status');
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+
+        const state = (data.state || data.status || '').toLowerCase();
+        statusRaw.textContent = JSON.stringify(data, null, 2);
+
+        if (state.includes('idle') || state.includes('ready') || state.includes('done')) {
+          setDot('active', data.state || data.status || 'Ready');
+        } else if (state.includes('error') || state.includes('fail')) {
+          setDot('error', data.state || data.status || 'Error');
+        } else if (state) {
+          setDot('busy', data.state || data.status);
+        } else {
+          setDot('active', 'Online');
+          statusRaw.textContent = JSON.stringify(data, null, 2);
+        }
+      } catch {
+        setDot('error', 'Offline');
+        statusRaw.textContent = 'Could not reach http://localhost:5000/status';
+      }
+    }
+
+    function setDot(cls, label) {
+      statusDot.className = `status-dot ${cls}`;
+      statusText.textContent = label;
+    }
+
+    pollStatus();
+    setInterval(pollStatus, 2000);
+  </script>
+
+</body>
+</html>
