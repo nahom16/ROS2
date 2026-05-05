@@ -1,0 +1,20 @@
+# VS Code
+.vscode/
+*.code-workspace
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# ROS 2 build artifacts
+build/
+install/
+log/
+
+# OS junk
+.DS_Store
+Thumbs.db
+EOF
+

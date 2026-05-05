@@ -298,7 +298,7 @@
       confirmation.style.display = 'none';
 
       try {
-        const res = await fetch('http://localhost:5000/order', {
+        const res = await fetch('http://10.3.13.215:5000/order', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ items, table }),
@@ -327,7 +327,7 @@
     // Status polling
     async function pollStatus() {
       try {
-        const res = await fetch('http://localhost:5000/status');
+        const res = await fetch('http://10.3.13.215:5000/status');
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
 
@@ -346,7 +346,7 @@
         }
       } catch {
         setDot('error', 'Offline');
-        statusRaw.textContent = 'Could not reach http://localhost:5000/status';
+        statusRaw.textContent = 'Could not reach http://10.3.13.215:5000/status';
       }
     }
 
