@@ -30,6 +30,7 @@ setup(
         'console_scripts': [
             'grab_part = robo_chef.grab_part:main', 
             'state_machine = robo_chef.state_machine:main',
+            'qr_detector = robo_chef.qr_arm:main',
         ],
     },
 )
