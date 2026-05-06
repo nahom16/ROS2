@@ -14,7 +14,7 @@ setup(
         ('share/' + package_name, ['package.xml']),
     (os.path.join('share', package_name, 'launch'), glob(os.path.join('launch/*')))
     ],
-    package_data={'': ['py.typed']},
+    package_data={'': ['py.typed'], 'robo_chef': ['order_ui.html']},
     install_requires=['setuptools'],
     zip_safe=True,
     maintainer='roboticslab',
@@ -31,6 +31,7 @@ setup(
             'grab_part = robo_chef.grab_part:main', 
             'state_machine = robo_chef.state_machine:main',
             'qr_detector = robo_chef.qr_arm:main',
+            'order_server = robo_chef.order_server:main',
         ],
     },
 )

@@ -80,9 +80,12 @@ def place_order():
     order_str = ros_node.publish_order(items, table)
     return jsonify({"status": "ok", "order": order_str})
 
-@app.route("/") 
-def serve_ui(): 
-    return send_file("order_ui.html")
+@app.route("/")
+def serve_ui():
+    import os
+    html_path = os.path.join(os.path.dirname(__file__), "order_ui.html")
+    return send_file(html_path)
+
 
 @app.route("/status", methods=["GET"])
 def get_status():

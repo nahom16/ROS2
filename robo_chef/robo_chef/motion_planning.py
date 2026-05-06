@@ -111,8 +111,8 @@ DROP_OFF = [ -1.2509628534317017,
 -0.3476527372943323,0.2669454514980316]
 
 
-LEVEL_WITH_ITEM = [-1.6096272468566895, 0.9381958681293945, 0.30346232652664185,
-                   3.7936388689228515, -0.2516873518573206, -0.2567537466632288]
+LEVEL_WITH_ITEM =  [-0.4550137221813202, 0.6252872186848144, 0.2944689691066742,
+        2.9403835970112304, -1.8513692061053675, -0.011817757283345998]
 
 HOOK_INTO_ITEM = [-1.1972917318344116, 0.7871956068226318, 0.703270435333252,
                   3.469653292293213, -0.8008773962603968, -0.7105262915240687]
@@ -192,13 +192,13 @@ def main():
     robot.move_to("2. Level with item", LEVEL_WITH_ITEM)
     time.sleep(1)
 
-    robot.move_to("3. Hook into item", HOOK_INTO_ITEM)
-    time.sleep(1)
+    # robot.move_to("3. Hook into item", HOOK_INTO_ITEM)
+    # time.sleep(1)
 
-    robot.move_to("4. Lift item up", LIFT_ITEM_UP)
-    time.sleep(1)
+    # robot.move_to("4. Lift item up", LIFT_ITEM_UP)
+    # time.sleep(1)
 
-    robot.move_to("5. Drop-off (deliver)", DROP_OFF)
+    # robot.move_to("5. Drop-off (deliver)", DROP_OFF)
 
     print("=== Hook test complete ===")
 

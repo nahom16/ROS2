@@ -12,7 +12,7 @@ Listens on /make_done and /deliver_done for completion signals
 import rclpy
 from rclpy.node import Node
 from std_msgs.msg import String
-from order import Order
+from robo_chef.order import Order
 
 
 class StateMachine(Node):

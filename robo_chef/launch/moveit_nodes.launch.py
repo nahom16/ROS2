@@ -41,7 +41,7 @@ def generate_launch_description():
         period=10.0,
         actions=[
             Node(
-                package="roboChef",
+                package="robo_chef",
                 executable="grab_part",
                 name="grab_part",
                 output="screen",
@@ -55,7 +55,7 @@ def generate_launch_description():
         period=15.0,
         actions=[
             Node(
-                package="roboChef",
+                package="robo_chef",
                 executable="state_machine",
                 name="state_machine",
                 output="screen",

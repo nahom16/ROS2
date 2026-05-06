@@ -44,7 +44,7 @@ def generate_launch_description():
 
     # Order web server
     order_server = Node(
-        package="roboChef",
+        package="robo_chef",
         executable="order_server",
         name="order_server",
         output="screen",
