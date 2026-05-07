@@ -1,26 +1,28 @@
 import threading
 
 import rclpy
-from find_table import FindTable  # Assuming your source is in find_table.py
-from std_msgs.msg import String
+from find_table import FindTable
+from std_msgs.msg import Int32
 
 
 def main(args=None):
     rclpy.init(args=args)
 
-    # 1. Create a temporary node to listen for the target QR data message
-    trigger_node = rclpy.create_node("qr_main_trigger")
-    trigger_node.get_logger().info("Waiting for target QR data on topic: /target_qr")
+    # 1. Create a temporary node to listen for the target ArUco marker ID
+    trigger_node = rclpy.create_node("aruco_main_trigger")
+    trigger_node.get_logger().info(
+        "Waiting for target ArUco marker ID on topic: /target_marker_id"
+    )
 
     target_data = {"value": None}
 
     def trigger_callback(msg):
         target_data["value"] = msg.data
         trigger_node.get_logger().info(
-            f"Target Received: '{msg.data}'. Starting FindTable..."
+            f"Target Received: ID={msg.data}. Starting FindTable..."
         )
 
-    trigger_node.create_subscription(String, "/target_qr", trigger_callback, 10)
+    trigger_node.create_subscription(Int32, "/target_marker_id", trigger_callback, 10)
 
     # 2. Spin until a message is received
     while rclpy.ok() and target_data["value"] is None:
@@ -28,11 +30,12 @@ def main(args=None):
 
     # 3. Clean up the trigger node and start the FindTable logic
     if target_data["value"] is not None:
-        # Instantiate the class from your source
-        finder_node = FindTable(target_qr_data=target_data["value"])
+        trigger_node.destroy_node()
+
+        finder_node = FindTable(target_marker_id=target_data["value"])
 
         # Create a thread to spin the node so callbacks (image/camera_info)
-        # can run in the background while find_QR() executes its blocking logic.
+        # can run in the background while find_marker() executes its blocking logic.
         executor_thread = threading.Thread(
             target=rclpy.spin, args=(finder_node,), daemon=True
         )
@@ -40,7 +43,7 @@ def main(args=None):
 
         try:
             # Entry point to the search and navigation logic
-            finder_node.find_QR()
+            finder_node.find_marker()
         except KeyboardInterrupt:
             pass
         finally:
@@ -51,3 +54,4 @@ def main(args=None):
 
 if __name__ == "__main__":
     main()
+

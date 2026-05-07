@@ -10,6 +10,7 @@ data_files = [
     ("share/" + package_name, ["package.xml"]),
     (os.path.join("share", package_name, "world"), glob(os.path.join("world/*"))),
     (os.path.join("share", package_name, "launch"), glob(os.path.join("launch/*"))),
+    (os.path.join("share", package_name, "maps"), glob(os.path.join("maps/*"))),
 ]
 
 
@@ -63,6 +64,7 @@ setup(
             f"lifecycle_test_node = {package_name}.lifecycle_test_node:main",
             # FindTable node on its own (useful for isolated camera/QR testing)
             f"find_table = {package_name}.find_table:main",
+            f"turtle_bridge = {package_name}.turtle_bridge:main",
         ],
     },
 )

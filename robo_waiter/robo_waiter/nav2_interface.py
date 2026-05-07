@@ -42,7 +42,7 @@ class Nav2Interface:
     # Velocity helpers
     # ------------------------------------------------------------------
 
-    def spin_in_place(self, angular_z: float = 0.3, frame_id = "map"):
+    def spin_in_place(self, angular_z: float = 3.14, frame_id = "map"):
         """Publish a single Twist to rotate the robot on the spot."""
         msg = TwistStamped()
         msg.header.stamp = self._node.get_clock().now().to_msg()
@@ -73,7 +73,6 @@ class Nav2Interface:
         from geometry_msgs.msg import Quaternion
 
         pose = PoseStamped()
-        pose.header.stamp = self._node.get_clock().now().to_msg()
         pose.header.frame_id = frame_id
 
         pose.pose.position.x = x
@@ -85,6 +84,7 @@ class Nav2Interface:
         q.w = math.cos(yaw / 2.0)
         q.z = math.sin(yaw / 2.0)
         pose.pose.orientation = q
+        pose.header.stamp = self._node.get_clock().now().to_msg()
 
         self._goal_pose_pub.publish(pose)
         self._node.get_logger().info(
@@ -130,3 +130,58 @@ class Nav2Interface:
             f'Nav2 feedback: distance remaining = '
             f'{feedback.distance_remaining:.2f} m'
         )
+
+    def send_goal_action_blocking(self, x: float, y: float, yaw: float = 0.0,
+                               frame_id: str = 'map'):
+        """
+        Send a NavigateToPose action goal and block until it completes or fails.
+        Safe to call from the main thread while rclpy.spin() runs on another.
+        """
+        import math
+        from geometry_msgs.msg import Quaternion
+        import threading
+
+        if not self._nav_action_client.wait_for_server(timeout_sec=5.0):
+            self._node.get_logger().error('NavigateToPose action server not available')
+            return
+
+        goal_msg = NavigateToPose.Goal()
+        goal_msg.pose.header.stamp = self._node.get_clock().now().to_msg()
+        goal_msg.pose.header.frame_id = frame_id
+        goal_msg.pose.pose.position.x = x
+        goal_msg.pose.pose.position.y = y
+
+        q = Quaternion()
+        q.w = math.cos(yaw / 2.0)
+        q.z = math.sin(yaw / 2.0)
+        goal_msg.pose.pose.orientation = q
+
+        done_event = threading.Event()
+
+        def goal_response_cb(future):
+            goal_handle = future.result()
+            if not goal_handle.accepted:
+                self._node.get_logger().error('Goal rejected by Nav2')
+                done_event.set()
+                return
+            self._node.get_logger().info('Goal accepted — navigating...')
+            result_future = goal_handle.get_result_async()
+            result_future.add_done_callback(result_cb)
+
+        def result_cb(future):
+            status = future.result().status
+            self._node.get_logger().info(f'Navigation complete — status: {status}')
+            done_event.set()
+
+        send_future = self._nav_action_client.send_goal_async(
+            goal_msg,
+            feedback_callback=self._feedback_callback
+        )
+        send_future.add_done_callback(goal_response_cb)
+
+        # Block the main thread until Nav2 reports completion
+        done_event.wait()
+        self._node.get_logger().info('Goal finished — returning control')
+
+
+
