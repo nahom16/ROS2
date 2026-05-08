@@ -26,13 +26,14 @@ def generate_launch_description():
     pkg_share = get_package_share_directory('robo_waiter')
     map = os.path.join(pkg_share, 'maps', 'hallway.yaml')
     nav2_dir = get_package_share_directory('nav2_bringup')
+    nav2_params = os.path.join(pkg_share, 'resource', 'nav2_params.yaml')
     nav2_launch = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
             os.path.join(nav2_dir, 'launch', 'bringup_launch.py')
         ),
         launch_arguments={
             'use_sim_time': 'false',
-            'params_file': os.path.expanduser('~/nav2_params.yaml'),
+            'params_file': nav2_params,
             'map': map,
         }.items()
     )
