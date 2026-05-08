@@ -24,7 +24,7 @@ def generate_launch_description():
 
     # --- Tab 5: Nav2 ---
     pkg_share = get_package_share_directory('robo_waiter')
-    map = os.path.join(pkg_share, 'maps', 'map1.yaml')
+    map = os.path.join(pkg_share, 'maps', 'hallway.yaml')
     nav2_dir = get_package_share_directory('nav2_bringup')
     nav2_launch = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(

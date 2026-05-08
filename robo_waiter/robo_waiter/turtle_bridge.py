@@ -4,25 +4,30 @@ import rclpy
 from rclpy.node import Node
 from sensor_msgs.msg import LaserScan, Image, CameraInfo
 from nav_msgs.msg import Odometry
-from geometry_msgs.msg import Twist, TwistStamped
+from geometry_msgs.msg import Twist, TwistStamped, PoseArray, Pose
+from std_msgs.msg import Int32MultiArray
 from tf2_msgs.msg import TFMessage
 from rclpy.qos import QoSProfile, DurabilityPolicy, ReliabilityPolicy
+
 
 class TurtleBridge(Node):
     def __init__(self):
         super().__init__('turtle_bridge')
-        
+
         # Connect to rosbridge on turtlebot
         self.ros_client = roslibpy.Ros(host='localhost', port=9090)
         self.ros_client.run()
         self.get_logger().info(f'Rosbridge connected: {self.ros_client.is_connected}')
-        
+
         # Publishers on kilted machine (data coming FROM turtlebot)
         self.scan_pub = self.create_publisher(LaserScan, '/scan', 10)
         self.odom_pub = self.create_publisher(Odometry, '/odom', 10)
         self.tf_pub = self.create_publisher(TFMessage, '/tf', 10)
         self.image_pub = self.create_publisher(Image, '/camera/rgb/image_raw', 10)
         self.camera_info_pub = self.create_publisher(CameraInfo, '/camera/rgb/camera_info', 10)
+        self.aruco_poses_pub = self.create_publisher(PoseArray, '/aruco/poses', 10)
+        self.aruco_ids_pub = self.create_publisher(Int32MultiArray, '/aruco/ids', 10)
+
         tf_static_qos = QoSProfile(depth=10, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE)
         self.tf_static_pub = self.create_publisher(TFMessage, '/tf_static', tf_static_qos)
 
@@ -37,14 +42,43 @@ class TurtleBridge(Node):
         roslibpy.Topic(self.ros_client, '/odom', 'nav_msgs/msg/Odometry').subscribe(self.odom_cb)
         roslibpy.Topic(self.ros_client, '/tf', 'tf2_msgs/msg/TFMessage').subscribe(self.tf_cb)
         roslibpy.Topic(self.ros_client, '/tf_static', 'tf2_msgs/msg/TFMessage').subscribe(self.tf_static_cb)
+        roslibpy.Topic(self.ros_client, '/aruco/poses', 'geometry_msgs/msg/PoseArray').subscribe(self.aruco_poses_cb)
+        roslibpy.Topic(self.ros_client, '/aruco/ids', 'std_msgs/msg/Int32MultiArray').subscribe(self.aruco_ids_cb)
 
-    def scan_cb(self, msg):
-        out = LaserScan()
-        # Fix timestamp
+    # ── ArUco callbacks ───────────────────────────────────────────────────────
+
+    def aruco_poses_cb(self, msg):
+        out = PoseArray()
         stamp = msg['header'].get('stamp', {})
         out.header.stamp.sec = int(stamp.get('secs', 0) or stamp.get('sec', 0))
         out.header.stamp.nanosec = int(stamp.get('nsecs', 0) or stamp.get('nanosec', 0))
-        # If timestamp is zero, use current time
+        if out.header.stamp.sec == 0:
+            out.header.stamp = self.get_clock().now().to_msg()
+        out.header.frame_id = msg['header']['frame_id']
+        for p in (msg.get('poses') or []):
+            pose = Pose()
+            pose.position.x = float(p['position']['x'])
+            pose.position.y = float(p['position']['y'])
+            pose.position.z = float(p['position']['z'])
+            pose.orientation.x = float(p['orientation']['x'])
+            pose.orientation.y = float(p['orientation']['y'])
+            pose.orientation.z = float(p['orientation']['z'])
+            pose.orientation.w = float(p['orientation']['w'])
+            out.poses.append(pose)
+        self.aruco_poses_pub.publish(out)
+
+    def aruco_ids_cb(self, msg):
+        out = Int32MultiArray()
+        out.data = [int(v) for v in (msg.get('data') or [])]
+        self.aruco_ids_pub.publish(out)
+
+    # ── Existing callbacks ────────────────────────────────────────────────────
+
+    def scan_cb(self, msg):
+        out = LaserScan()
+        stamp = msg['header'].get('stamp', {})
+        out.header.stamp.sec = int(stamp.get('secs', 0) or stamp.get('sec', 0))
+        out.header.stamp.nanosec = int(stamp.get('nsecs', 0) or stamp.get('nanosec', 0))
         if out.header.stamp.sec == 0:
             out.header.stamp = self.get_clock().now().to_msg()
         out.header.frame_id = msg['header']['frame_id']
@@ -85,7 +119,6 @@ class TurtleBridge(Node):
         out = TFMessage()
         for transform in (msg.get('transforms') or []):
             ts = TransformStamped()
-            # Fix timestamp
             stamp = transform['header'].get('stamp', {})
             ts.header.stamp.sec = int(stamp.get('secs', 0) or stamp.get('sec', 0))
             ts.header.stamp.nanosec = int(stamp.get('nsecs', 0) or stamp.get('nanosec', 0))
@@ -118,7 +151,6 @@ class TurtleBridge(Node):
         out.encoding = msg['encoding']
         out.is_bigendian = int(msg['is_bigendian'])
         out.step = int(msg['step'])
-        # rosbridge sends image data as a base64-encoded string
         data = msg.get('data', '')
         if isinstance(data, str):
             out.data = list(base64.b64decode(data))
@@ -152,23 +184,20 @@ class TurtleBridge(Node):
             out.roi.do_rectify = bool(roi.get('do_rectify', False))
         self.camera_info_pub.publish(out)
 
-    # def cmd_vel_cb(self, msg):
-    #     self.cmd_vel_topic.publish(roslibpy.Message({
-    #         'linear': {'x': msg.linear.x, 'y': msg.linear.y, 'z': msg.linear.z},
-    #         'angular': {'x': msg.angular.x, 'y': msg.angular.y, 'z': msg.angular.z}
-    #     }))
-
     def cmd_vel_cb(self, msg):
         self.cmd_vel_topic.publish(roslibpy.Message({
             'linear': {'x': msg.twist.linear.x, 'y': msg.twist.linear.y, 'z': msg.twist.linear.z},
             'angular': {'x': msg.twist.angular.x, 'y': msg.twist.angular.y, 'z': msg.twist.angular.z}
         }))
 
+
 def main():
     rclpy.init()
     node = TurtleBridge()
     rclpy.spin(node)
 
+
 if __name__ == '__main__':
     main()
+
 

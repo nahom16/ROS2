@@ -1,0 +1,6 @@
+aruco_detector:
+  ros__parameters:
+    marker_size: 0.05          # physical side length in metres
+    dictionary_id: 0           # 0=4x4_50  4=5x5_50  8=6x6_50  16=ARUCO_ORIGINAL
+    publish_debug_img: true    # publish annotated image on /aruco/image_debug
+    camera_frame: camera_optical_frame
