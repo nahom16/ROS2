@@ -1,79 +1,35 @@
 #!/usr/bin/env python3
 """
-grab_part.py — Hardcoded drop-off version.
-
-Listens for orders on /make_order, moves the UR3e arm to each item,
-hooks it, lifts it, moves to a hardcoded drop-off, releases, then
-returns to idle. Publishes 'done' on /make_done when complete.
-
-Requires: ur_control.launch.py and ur_moveit.launch.py both running.
+grab_part.py - UR3e pick and place with QR-based drop-off.
+Pick positions are hardcoded (table is static).
+Drop-off uses IK from turtlebot_qr TF frame (TurtleBot moves).
 """
 
-import time
-import threading
+import asyncio
+from typing import Dict, List, Optional
 import rclpy
 from rclpy.node import Node
 from rclpy.action import ActionClient
 from rclpy.callback_groups import ReentrantCallbackGroup
-from rclpy.executors import MultiThreadedExecutor
-from geometry_msgs.msg import Vector3
+from rclpy.duration import Duration
+
+from geometry_msgs.msg import Vector3, PoseStamped
 from std_msgs.msg import String
 from sensor_msgs.msg import JointState
+
 from moveit_msgs.action import MoveGroup
+from moveit_msgs.srv import GetPositionIK
 from moveit_msgs.msg import (
     MotionPlanRequest,
     JointConstraint,
+    PositionIKRequest,
+    RobotState,
     Constraints,
     MoveItErrorCodes,
 )
 
-# ====================================================================
-#  Item positions
-#  Joint order: [elbow, shoulder_lift, shoulder_pan,
-#                wrist_1, wrist_2, wrist_3]
-# ====================================================================
+import tf2_ros
 
-ITEM_POSITIONS = {
-    1: [-1.6096272468566895, 0.9381958681293945, 0.30346232652664185,
-        3.7936388689228515, -0.2516873518573206, -0.2567537466632288],
-    2: [-1.810720443725586, 0.9953667360493164, 0.21199488639831543,
-        3.9101597505756835, -1.8261330763446253, -0.13968021074403936],
-    3: [-1.2511423826217651, 1.036999149913452, -0.3537786642657679,
-        3.392552538509033, -1.2652776877032679, -0.011839214955465138],
-}
-
-ITEM_HOOK = {
-    1: [-1.1972917318344116, 0.7871956068226318, 0.703270435333252,
-        3.469653292293213, -0.8008773962603968, -0.7105262915240687],
-    2: [-1.2679721117019653, 0.890678806895874, -0.007673565541402638,
-        3.3774639803120117, -1.558188263569967, -0.15146190324892217],
-    3: [-1.2511423826217651, 1.036999149913452, -0.3537786642657679,
-        3.392552538509033, -1.2652776877032679, -0.011839214955465138],
-}
-
-ITEM_LIFT = {
-    1: [-1.2265785932540894, 0.5146543222614746, 0.6995487213134766,
-        3.6115328508564453, -0.8649733702289026, -0.710545841847555],
-    2: [-1.2749062776565552, 0.42440907537426753, -0.007461849843160451,
-        3.7734171587177734, -1.5396283308612269, -0.151438061391012],
-    3: [-1.2511423826217651, 1.036999149913452, -0.3537786642657679,
-        3.392552538509033, -1.2652776877032679, -0.011839214955465138],
-}
-
-ITEM_DROP = {
-    1: [-1.756966471672058, 0.4571234422871093, 2.000765800476074,
-        5.64020715931014, -1.2380083242999476, 0.29052484035491943],
-    2: [-1.756966471672058, 0.4571234422871093, 2.000765800476074,
-        5.64020715931014, -1.2380083242999476, 0.29052484035491943],
-    3: [-1.756966471672058, 0.4571234422871093, 2.000765800476074,
-        5.64020715931014, -1.2380083242999476, 0.29052484035491943],
-}
-
-DROP_OFF = [-1.2509628534317017, 0.4605991083332519, 2.0182671546936035,
-            3.7386953073688964, -0.3476527372943323, 0.2669454514980316]
-
-IDLE_STATE = [-1.8551667928695679, 0.7030116754719238, 0.9970464706420898,
-              2.8575216966816406, -1.3896706740008753, -0.01977092424501592]
 
 JOINT_NAMES = [
     "elbow_joint",
@@ -84,116 +40,168 @@ JOINT_NAMES = [
     "wrist_3_joint",
 ]
 
+# Hardcoded pick positions (static table)
+PICK_POSITIONS = {
+    1: [-1.6096272468566895, 0.9381958681293945, 0.30346232652664185,
+        3.7936388689228515, -0.2516873518573206, -0.2567537466632288],
+    2: [-0.4550137221813202, 0.6252872186848144, 0.2944689691066742,
+        2.9403835970112304, -1.8513692061053675, -0.011817757283345998],
+    3: [-1.2511423826217651, 1.036999149913452, -0.3537786642657679,
+        3.392552538509033, -1.2652776877032679, -0.011839214955465138],
+}
+
+PICK_HOOK = {
+    1: [-1.1972917318344116, 0.7871956068226318, 0.703270435333252,
+        3.469653292293213, -0.8008773962603968, -0.7105262915240687],
+    2: [-0.4550137221813202, 0.6252872186848144, 0.2944689691066742,
+        2.9403835970112304, -1.8513692061053675, -0.011817757283345998],
+    3: [-1.2511423826217651, 1.036999149913452, -0.3537786642657679,
+        3.392552538509033, -1.2652776877032679, -0.011839214955465138],
+}
+
+PICK_LIFT = {
+    1: [-1.2265785932540894, 0.5146543222614746, 0.6995487213134766,
+        3.6115328508564453, -0.8649733702289026, -0.710545841847555],
+    2: [-0.4550137221813202, 0.6252872186848144, 0.2944689691066742,
+        2.9403835970112304, -1.8513692061053675, -0.011817757283345998],
+    3: [-1.2511423826217651, 1.036999149913452, -0.3537786642657679,
+        3.392552538509033, -1.2652776877032679, -0.011839214955465138],
+}
+
+IDLE_STATE = [-1.8551667928695679, 0.7030116754719238, 0.9970464706420898,
+              2.8575216966816406, -1.3896706740008753, -0.01977092424501592]
+
+# Drop-off configuration
+QR_FRAME = "turtlebot_qr"
+PLANNING_FRAME = "base_link"
+APPROACH_HEIGHT = 0.15
+RELEASE_TILT = 0.30
+
 
 class GrabPart(Node):
     def __init__(self):
         super().__init__("grab_part")
-        self.get_logger().info("[DEBUG] GrabPart (hardcoded drop-off) __init__ starting...")
-
+        
         self.callback_group = ReentrantCallbackGroup()
-
+        
+        # MoveIt action
         self.action_client = ActionClient(
             self, MoveGroup, "/move_action",
             callback_group=self.callback_group
         )
-        self.get_logger().info("[DEBUG] Waiting for /move_action server...")
         self.action_client.wait_for_server()
-        self.get_logger().info("[DEBUG] Connected to /move_action server!")
-
+        
+        # IK service
+        self.ik_client = self.create_client(
+            GetPositionIK, "/compute_ik",
+            callback_group=self.callback_group
+        )
+        self.ik_client.wait_for_service()
+        
+        # TF2
+        self.tf_buffer = tf2_ros.Buffer()
+        self.tf_listener = tf2_ros.TransformListener(self.tf_buffer, self)
+        
+        # State
+        self._current_joints: Dict[str, float] = {}
+        self._busy = False
+        self._order_queue: List[str] = []
+        
+        # Subscribers
         self.order_sub = self.create_subscription(
             String, "/make_order", self.order_callback, 10,
             callback_group=self.callback_group
         )
-        self.get_logger().info("[DEBUG] Subscribed to /make_order")
-
+        self.joint_sub = self.create_subscription(
+            JointState, "/joint_states", self.joint_callback, 10,
+            callback_group=self.callback_group
+        )
+        
+        # Publishers
         self.done_pub = self.create_publisher(String, "/make_done", 10)
-        self.get_logger().info("[DEBUG] Publisher created for /make_done")
+        
+        self.timer = self.create_timer(0.1, self.process_queue)
+        self.get_logger().info("GrabPart ready")
 
-        self.get_logger().info("[DEBUG] GrabPart node ready. Waiting for orders...")
+    def joint_callback(self, msg: JointState):
+        for name, pos in zip(msg.name, msg.position):
+            self._current_joints[name] = pos
 
-    def order_callback(self, msg):
-        self.get_logger().info(f"[DEBUG] ===== ORDER RECEIVED =====")
-        self.get_logger().info(f"[DEBUG] Raw message: '{msg.data}'")
-        thread = threading.Thread(target=self.process_order, args=(msg.data,))
-        thread.start()
+    def order_callback(self, msg: String):
+        self._order_queue.append(msg.data)
 
-    def process_order(self, order_string):
-        items = order_string.split(",")
-        parts = [int(x.strip()) for x in items[:-1]]
-        table = items[-1].strip()
+    def process_queue(self):
+        if self._busy or not self._order_queue:
+            return
+        self._busy = True
+        order = self._order_queue.pop(0)
+        asyncio.run_coroutine_threadsafe(
+            self.execute_order(order),
+            rclpy.get_global_executor().get_loop()
+        )
 
-        self.get_logger().info(f"[DEBUG] Parts to grab: {parts}")
-        self.get_logger().info(f"[DEBUG] Deliver to: {table}")
-
-        for i, part_id in enumerate(parts):
-            self.get_logger().info(f"[DEBUG] --- Item {i+1}/{len(parts)}: part_id={part_id} ---")
-
-            if part_id not in ITEM_POSITIONS:
-                self.get_logger().error(f"[DEBUG] Unknown item {part_id}. Known: {list(ITEM_POSITIONS.keys())}")
-                continue
-
-            # 1) Move to item position
-            self.get_logger().info(f"[DEBUG] Moving to item {part_id} position...")
-            if not self.move_to(f"Item {part_id} position", ITEM_POSITIONS[part_id]):
-                self.get_logger().error(f"[DEBUG] Failed to reach item {part_id}. Skipping.")
-                continue
-            time.sleep(1)
-
-            # 2) Hook item
-            self.get_logger().info(f"[DEBUG] Hooking item {part_id}...")
-            if not self.move_to(f"Item {part_id} hook", ITEM_HOOK[part_id]):
-                self.get_logger().error(f"[DEBUG] Failed to hook item {part_id}. Skipping.")
-                continue
-            time.sleep(1)
-
-            # 3) Lift item
-            self.get_logger().info(f"[DEBUG] Lifting item {part_id}...")
-            if not self.move_to(f"Item {part_id} lift", ITEM_LIFT[part_id]):
-                self.get_logger().error(f"[DEBUG] Failed to lift item {part_id}. Skipping.")
-                continue
-            time.sleep(1)
-
-            # 4) Move to drop-off
-            self.get_logger().info(f"[DEBUG] Moving to drop-off...")
-            if not self.move_to("Drop-off", DROP_OFF):
-                self.get_logger().error(f"[DEBUG] Failed to reach drop-off. Skipping.")
-                continue
-            time.sleep(1)
-
-            # 5) Release item
-            self.get_logger().info(f"[DEBUG] Releasing item {part_id}...")
-            if not self.move_to(f"Item {part_id} release", ITEM_DROP[part_id]):
-                self.get_logger().error(f"[DEBUG] Failed to release item {part_id}. Skipping.")
-                continue
-            time.sleep(1)
-
-            self.get_logger().info(f"[DEBUG] Item {part_id} done!")
-
-        # Return to idle
-        self.get_logger().info("[DEBUG] ===== ALL ITEMS DONE =====")
-        self.get_logger().info("[DEBUG] Returning to IDLE_STATE...")
-        self.move_to("Idle", IDLE_STATE)
-
+    async def execute_order(self, order_string: str):
+        parts = order_string.split(",")
+        item_ids = [int(x.strip()) for x in parts[:-1]]
+        
+        for item_id in item_ids:
+            # Pick sequence (hardcoded joints)
+            if not await self.move_to_joints(f"pick_{item_id}", PICK_POSITIONS[item_id]):
+                break
+            await self.ros_sleep(0.5)
+            
+            if not await self.move_to_joints(f"hook_{item_id}", PICK_HOOK[item_id]):
+                break
+            await self.ros_sleep(0.5)
+            
+            if not await self.move_to_joints(f"lift_{item_id}", PICK_LIFT[item_id]):
+                break
+            await self.ros_sleep(0.5)
+            
+            # Drop-off via IK from QR pose
+            qr_pose = self.get_qr_approach_pose()
+            if qr_pose is None:
+                self.get_logger().error("QR not found")
+                break
+            
+            approach_joints = await self.solve_ik(qr_pose)
+            if approach_joints is None:
+                self.get_logger().error("IK failed for QR approach")
+                break
+            
+            if not await self.move_to_joints("approach_qr", approach_joints):
+                break
+            await self.ros_sleep(0.5)
+            
+            # Release tilt
+            release_joints = self.get_release_joints()
+            if not await self.move_to_joints("release", release_joints):
+                break
+            await self.ros_sleep(0.5)
+            
+            self.get_logger().info(f"Item {item_id} complete")
+        
+        await self.move_to_joints("idle", IDLE_STATE)
+        
         done_msg = String()
         done_msg.data = "done"
         self.done_pub.publish(done_msg)
-        self.get_logger().info("[DEBUG] Published 'done' to /make_done")
+        self._busy = False
 
-    def move_to(self, name, joint_angles):
-        self.get_logger().info(f"[DEBUG]   move_to('{name}') called")
-
+    async def move_to_joints(self, name: str, angles: List[float]) -> bool:
         request = MotionPlanRequest()
         request.group_name = "ur_manipulator"
         request.num_planning_attempts = 10
         request.allowed_planning_time = 5.0
         request.max_velocity_scaling_factor = 0.1
         request.max_acceleration_scaling_factor = 0.1
-        request.workspace_parameters.header.frame_id = "base_link"
+        
+        request.workspace_parameters.header.frame_id = PLANNING_FRAME
         request.workspace_parameters.min_corner = Vector3(x=-1.0, y=-1.0, z=-1.0)
         request.workspace_parameters.max_corner = Vector3(x=1.0, y=1.0, z=1.0)
-
+        
         constraints = Constraints()
-        for joint_name, angle in zip(JOINT_NAMES, joint_angles):
+        for joint_name, angle in zip(JOINT_NAMES, angles):
             jc = JointConstraint()
             jc.joint_name = joint_name
             jc.position = angle
@@ -202,74 +210,107 @@ class GrabPart(Node):
             jc.weight = 1.0
             constraints.joint_constraints.append(jc)
         request.goal_constraints.append(constraints)
+        
+        return await self.send_goal(name, request)
 
+    async def send_goal(self, name: str, request: MotionPlanRequest) -> bool:
         goal = MoveGroup.Goal()
         goal.request = request
         goal.planning_options.plan_only = False
         goal.planning_options.replan = True
         goal.planning_options.replan_attempts = 5
-        goal.planning_options.planning_scene_diff.is_diff = True
-
-        self.get_logger().info(f"[DEBUG]   Sending goal to /move_action...")
-
-        goal_event = threading.Event()
-        goal_handle = None
-
-        def goal_response_callback(future):
-            nonlocal goal_handle
-            goal_handle = future.result()
-            goal_event.set()
-
-        send_future = self.action_client.send_goal_async(goal)
-        send_future.add_done_callback(goal_response_callback)
-        goal_event.wait(timeout=30.0)
-
-        if goal_handle is None:
-            self.get_logger().error(f"[DEBUG]   Timed out waiting for goal response!")
+        
+        try:
+            goal_handle = await self.action_client.send_goal_async(goal)
+            if not goal_handle.accepted:
+                return False
+            result = await goal_handle.get_result_async()
+            return result.result.error_code.val == MoveItErrorCodes.SUCCESS
+        except Exception as e:
+            self.get_logger().error(f"{name}: {e}")
             return False
 
-        if not goal_handle.accepted:
-            self.get_logger().error(f"[DEBUG]   Goal REJECTED by MoveGroup!")
-            return False
+    def get_qr_approach_pose(self) -> Optional[PoseStamped]:
+        try:
+            tf = self.tf_buffer.lookup_transform(
+                PLANNING_FRAME, QR_FRAME,
+                rclpy.time.Time(seconds=0),
+                timeout=Duration(seconds=1.0)
+            )
+        except Exception as e:
+            self.get_logger().warn(f"QR lookup failed: {e}")
+            return None
+        
+        pose = PoseStamped()
+        pose.header.frame_id = PLANNING_FRAME
+        pose.header.stamp = self.get_clock().now().to_msg()
+        pose.pose.position.x = tf.transform.translation.x
+        pose.pose.position.y = tf.transform.translation.y
+        pose.pose.position.z = tf.transform.translation.z + APPROACH_HEIGHT
+        pose.pose.orientation.w = 1.0
+        return pose
 
-        self.get_logger().info(f"[DEBUG]   Goal accepted. Waiting for execution...")
+    async def solve_ik(self, pose: PoseStamped) -> Optional[List[float]]:
+        req = GetPositionIK.Request()
+        req.ik_request = PositionIKRequest()
+        req.ik_request.group_name = "ur_manipulator"
+        req.ik_request.ik_link_name = "tool0"
+        req.ik_request.pose_stamped = pose
+        req.ik_request.avoid_collisions = True
+        req.ik_request.timeout = Duration(seconds=2.0).to_msg()
+        
+        # Seed with current joint state for better solutions
+        if self._current_joints:
+            seed_state = RobotState()
+            seed_state.joint_state.name = JOINT_NAMES
+            seed_state.joint_state.position = [self._current_joints.get(n, 0.0) for n in JOINT_NAMES]
+            req.ik_request.robot_state = seed_state
+        
+        try:
+            future = self.ik_client.call_async(req)
+            result = await future
+            
+            if result.error_code.val != MoveItErrorCodes.SUCCESS:
+                self.get_logger().warn(f"IK failed: error {result.error_code.val}")
+                return None
+            
+            # Map back to JOINT_NAMES order
+            names = result.solution.joint_state.name
+            positions = result.solution.joint_state.position
+            return [positions[names.index(n)] for n in JOINT_NAMES]
+        except Exception as e:
+            self.get_logger().error(f"IK exception: {e}")
+            return None
 
-        result_event = threading.Event()
-        result_wrapper = [None]
+    def get_release_joints(self) -> List[float]:
+        if not self._current_joints:
+            return list(IDLE_STATE)
+        
+        angles = []
+        for name in JOINT_NAMES:
+            angle = self._current_joints.get(name, 0.0)
+            if name == "wrist_1_joint":
+                angle += RELEASE_TILT
+            angles.append(angle)
+        return angles
 
-        def result_callback(future):
-            result_wrapper[0] = future.result()
-            result_event.set()
-
-        result_future = goal_handle.get_result_async()
-        result_future.add_done_callback(result_callback)
-        result_event.wait(timeout=60.0)
-
-        if result_wrapper[0] is None:
-            self.get_logger().error(f"[DEBUG]   Timed out waiting for result!")
-            return False
-
-        error_code = result_wrapper[0].result.error_code.val
-        if error_code == MoveItErrorCodes.SUCCESS:
-            self.get_logger().info(f"[DEBUG]   Reached {name}!")
-            return True
-        else:
-            self.get_logger().error(f"[DEBUG]   Failed to reach {name}. Error code: {error_code}")
-            return False
+    async def ros_sleep(self, seconds: float):
+        start = self.get_clock().now()
+        while (self.get_clock().now() - start) < Duration(seconds=seconds):
+            await asyncio.sleep(0.01)
 
 
 def main(args=None):
     rclpy.init(args=args)
     node = GrabPart()
-    node.get_logger().info("[DEBUG] GrabPart node spinning...")
-
-    executor = MultiThreadedExecutor(num_threads=4)
+    
+    executor = rclpy.executors.MultiThreadedExecutor()
     executor.add_node(node)
-
+    
     try:
         executor.spin()
     except KeyboardInterrupt:
-        node.get_logger().info("[DEBUG] Shutting down")
+        pass
     finally:
         node.destroy_node()
         rclpy.shutdown()
