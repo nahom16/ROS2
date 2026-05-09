@@ -23,8 +23,6 @@ class TurtleBridge(Node):
         self.scan_pub = self.create_publisher(LaserScan, '/scan', 10)
         self.odom_pub = self.create_publisher(Odometry, '/odom', 10)
         self.tf_pub = self.create_publisher(TFMessage, '/tf', 10)
-        self.image_pub = self.create_publisher(Image, '/camera/rgb/image_raw', 10)
-        self.camera_info_pub = self.create_publisher(CameraInfo, '/camera/rgb/camera_info', 10)
         self.aruco_poses_pub = self.create_publisher(PoseArray, '/aruco/poses', 10)
         self.aruco_ids_pub = self.create_publisher(Int32MultiArray, '/aruco/ids', 10)
 
@@ -137,52 +135,6 @@ class TurtleBridge(Node):
             out.transforms.append(ts)
         if out.transforms:
             publisher.publish(out)
-
-    def image_cb(self, msg):
-        out = Image()
-        stamp = msg['header'].get('stamp', {})
-        out.header.stamp.sec = int(stamp.get('secs', 0) or stamp.get('sec', 0))
-        out.header.stamp.nanosec = int(stamp.get('nsecs', 0) or stamp.get('nanosec', 0))
-        if out.header.stamp.sec == 0:
-            out.header.stamp = self.get_clock().now().to_msg()
-        out.header.frame_id = msg['header']['frame_id']
-        out.height = int(msg['height'])
-        out.width = int(msg['width'])
-        out.encoding = msg['encoding']
-        out.is_bigendian = int(msg['is_bigendian'])
-        out.step = int(msg['step'])
-        data = msg.get('data', '')
-        if isinstance(data, str):
-            out.data = list(base64.b64decode(data))
-        else:
-            out.data = list(data)
-        self.image_pub.publish(out)
-
-    def camera_info_cb(self, msg):
-        out = CameraInfo()
-        stamp = msg['header'].get('stamp', {})
-        out.header.stamp.sec = int(stamp.get('secs', 0) or stamp.get('sec', 0))
-        out.header.stamp.nanosec = int(stamp.get('nsecs', 0) or stamp.get('nanosec', 0))
-        if out.header.stamp.sec == 0:
-            out.header.stamp = self.get_clock().now().to_msg()
-        out.header.frame_id = msg['header']['frame_id']
-        out.width = int(msg['width'])
-        out.height = int(msg['height'])
-        out.distortion_model = msg.get('distortion_model', '')
-        out.d = [float(d) for d in (msg.get('d') or [])]
-        out.k = [float(k) for k in (msg.get('k') or msg.get('K') or [])]
-        out.r = [float(r) for r in (msg.get('r') or msg.get('R') or [])]
-        out.p = [float(p) for p in (msg.get('p') or msg.get('P') or [])]
-        out.binning_x = int(msg.get('binning_x', 0))
-        out.binning_y = int(msg.get('binning_y', 0))
-        roi = msg.get('roi', {})
-        if roi:
-            out.roi.x_offset = int(roi.get('x_offset', 0))
-            out.roi.y_offset = int(roi.get('y_offset', 0))
-            out.roi.height = int(roi.get('height', 0))
-            out.roi.width = int(roi.get('width', 0))
-            out.roi.do_rectify = bool(roi.get('do_rectify', False))
-        self.camera_info_pub.publish(out)
 
     def cmd_vel_cb(self, msg):
         self.cmd_vel_topic.publish(roslibpy.Message({

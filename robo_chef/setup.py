@@ -28,7 +28,7 @@ setup(
     },
     entry_points={
         'console_scripts': [
-            'grab_part = robo_chef.grab_part:main', 
+            'grab_part = robo_chef.grab_part_inital:main', 
             'state_machine = robo_chef.state_machine:main',
             'qr_detector = robo_chef.qr_arm:main',
             'order_server = robo_chef.order_server:main',

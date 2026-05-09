@@ -7,9 +7,9 @@ package_name = "robo_waiter"
 
 data_files = [
     ("share/ament_index/resource_index/packages", ["resource/" + package_name]),
-    ("share/ament_index/resource_index/packages", ["resource/" + "nav2_params.yaml"]),
     ("share/" + package_name, ["package.xml"]),
     (os.path.join("share", package_name, "world"), glob(os.path.join("world/*"))),
+    (os.path.join("share", package_name, "resource"), glob(os.path.join("resource/*"))),
     (os.path.join("share", package_name, "launch"), glob(os.path.join("launch/*"))),
     (os.path.join("share", package_name, "maps"), glob(os.path.join("maps/*"))),
 ]
