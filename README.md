@@ -4,9 +4,9 @@ A ROS 2 system for autonomous restaurant order fulfillment using a UR3e robot ar
 
 ## ROS Class Components
 - Moveit! code falls within the robo_chef folder. [robo_chef](./robo_chef/robo_chef/grab_part_inital.py)
-- Nav2 code falls within the aruco_detector and within the state machine file. In addition the launch files for nav2 exist within the robo_waiter folder. [nav2 code](./aruco_detector/aruco_detector/aruco_navigator.py)
-- Perception code fall within the aruco_detector folder in the aruco_detector node. OpenCV must be above version 4.6! (Not true for turtle-one) [aruco_detector code](./aruco_detector/aruco_detector/aruco_detector.py)
-- Advanced Custom Component is the aruco_navigator node using TF2 to take in the ARUCO poses captures from the turtlebot and transform them into global poses that are saved. In addition we have a ROS connected website node which can take orders from anyone on the local network. [aruco_navigator code](./aruco_detector/aruco_detector/aruco_navigator.py) [website code](./robo_chef/robo_chef/order_server.py)
+- Nav2 code falls within the aruco_detector and within the state machine file. In addition the launch files for nav2 exist within the robo_waiter folder. [nav2 code](./aruco_detector/aruco_detector/aruco_navigator_node.py)
+- Perception code fall within the aruco_detector folder in the aruco_detector node. OpenCV must be above version 4.6! (Not true for turtle-one) [aruco_detector code](./aruco_detector/aruco_detector/aruco_detector_node.py)
+- Advanced Custom Component is the aruco_navigator node using TF2 to take in the ARUCO poses captures from the turtlebot and transform them into global poses that are saved. In addition we have a ROS connected website node which can take orders from anyone on the local network. [aruco_navigator code](./aruco_detector/aruco_detector/aruco_navigator_node.py) [website code](./robo_chef/robo_chef/order_server.py)
 - Handwritten Node is the state_machine within robo_chef [state machine](./robo_chef/robo_chef/state_machine.py)
 
 ## System Overview
